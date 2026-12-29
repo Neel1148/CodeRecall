@@ -1,0 +1,9 @@
+FROM dart:stable
+
+# Non-root user for isolated user code analysis/execution
+RUN useradd -m -u 10001 runner
+USER runner
+WORKDIR /workspace
+
+# Executed with --network=none --cpus=0.5 --memory=256m --pids-limit=64 --read-only
+CMD ["dart", "analyze"]

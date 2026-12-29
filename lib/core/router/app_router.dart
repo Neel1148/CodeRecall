@@ -1,0 +1,123 @@
+import 'package:go_router/go_router.dart';
+import '../../features/auth/presentation/auth_screen.dart';
+import '../../features/backend_sandbox/presentation/backend_sandbox_screen.dart';
+import '../../features/flutter_studio/presentation/flutter_studio_screen.dart';
+import '../../features/home/presentation/home_screen.dart';
+import '../../features/learn/presentation/learn_screen.dart';
+import '../../features/learn/presentation/lesson_detail_screen.dart';
+import '../../features/onboarding/presentation/onboarding_screen.dart';
+import '../../features/playground/presentation/code_screen.dart';
+import '../../features/playground/presentation/playground_screen.dart';
+import '../../features/profile/presentation/profile_screen.dart';
+import '../../features/recall/presentation/recall_screen.dart';
+import '../../features/recall/presentation/result_screen.dart';
+import '../../shared/widgets/app_shell.dart';
+
+/// Named route paths for CodeRecall.
+abstract final class AppRoutes {
+  static const String home = '/';
+  static const String learn = '/learn';
+  static const String code = '/code';
+  static const String recall = '/recall';
+  static const String profile = '/profile';
+  static const String playground = '/playground';
+  static const String result = '/result';
+  static const String auth = '/auth';
+  static const String onboarding = '/onboarding';
+  static const String lesson = '/lesson';
+  static const String flutterStudio = '/flutter-studio';
+  static const String backendSandbox = '/backend-sandbox';
+}
+
+/// Central GoRouter configuration with a 5-tab StatefulShellRoute.
+final GoRouter appRouter = GoRouter(
+  initialLocation: AppRoutes.home,
+  routes: [
+    StatefulShellRoute.indexedStack(
+      builder: (context, state, navigationShell) =>
+          AppShell(navigationShell: navigationShell),
+      branches: [
+        StatefulShellBranch(
+          routes: [
+            GoRoute(
+              path: AppRoutes.home,
+              builder: (context, state) => const HomeScreen(),
+            ),
+          ],
+        ),
+        StatefulShellBranch(
+          routes: [
+            GoRoute(
+              path: AppRoutes.learn,
+              builder: (context, state) => const LearnScreen(),
+            ),
+          ],
+        ),
+        StatefulShellBranch(
+          routes: [
+            GoRoute(
+              path: AppRoutes.code,
+              builder: (context, state) => const CodeScreen(),
+            ),
+          ],
+        ),
+        StatefulShellBranch(
+          routes: [
+            GoRoute(
+              path: AppRoutes.recall,
+              builder: (context, state) {
+                final targetId = state.uri.queryParameters['id'];
+                return RecallScreen(targetId: targetId);
+              },
+            ),
+          ],
+        ),
+        StatefulShellBranch(
+          routes: [
+            GoRoute(
+              path: AppRoutes.profile,
+              builder: (context, state) => const ProfileScreen(),
+            ),
+          ],
+        ),
+      ],
+    ),
+    GoRoute(
+      path: AppRoutes.playground,
+      builder: (context, state) {
+        final projectId = state.uri.queryParameters['projectId'];
+        return PlaygroundScreen(projectId: projectId);
+      },
+    ),
+    GoRoute(
+      path: AppRoutes.result,
+      builder: (context, state) {
+        final targetId = state.uri.queryParameters['id'];
+        return ResultScreen(targetId: targetId);
+      },
+    ),
+    GoRoute(
+      path: AppRoutes.auth,
+      builder: (context, state) => const AuthScreen(),
+    ),
+    GoRoute(
+      path: AppRoutes.onboarding,
+      builder: (context, state) => const OnboardingScreen(),
+    ),
+    GoRoute(
+      path: AppRoutes.lesson,
+      builder: (context, state) {
+        final id = state.uri.queryParameters['id'];
+        return LessonDetailScreen(lessonId: id);
+      },
+    ),
+    GoRoute(
+      path: AppRoutes.flutterStudio,
+      builder: (context, state) => const FlutterStudioScreen(),
+    ),
+    GoRoute(
+      path: AppRoutes.backendSandbox,
+      builder: (context, state) => const BackendSandboxScreen(),
+    ),
+  ],
+);

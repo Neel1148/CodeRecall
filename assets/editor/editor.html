@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <style>
+    @font-face {
+      font-family: 'JetBrainsMono';
+      src: url('../fonts/JetBrainsMono-Regular.ttf') format('truetype');
+      font-weight: 400;
+      font-style: normal;
+    }
+    * {
+      box-sizing: border-box;
+    }
+    html, body, #editor {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background-color: #0B1020;
+      overflow: hidden;
+    }
+  </style>
+</head>
+<body>
+  <div id="editor"></div>
+  <script src="./codemirror.bundle.js"></script>
+  <script>
+    window.addEventListener('DOMContentLoaded', function () {
+      if (window.CodeRecallEditor) {
+        window.CodeRecallEditor.init(document.getElementById('editor'), '', 'html');
+      }
+    });
+  </script>
+</body>
+</html>

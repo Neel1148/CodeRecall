@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: #0B1020;
+      overflow: hidden;
+    }
+    iframe {
+      display: block;
+      width: 100%;
+      height: 100%;
+      border: 0;
+      background: #ffffff;
+    }
+  </style>
+</head>
+<body>
+  <iframe id="sandbox" sandbox="allow-scripts"></iframe>
+  <script src="./react_runtime_string.js"></script>
+  <script>
+    window.addEventListener('message', function (event) {
+      var data = event.data;
+      if (!data) return;
+      if (data.source === 'coderecall-preview') {
+        if (window.ConsoleBridge && window.ConsoleBridge.postMessage) {
+          window.ConsoleBridge.postMessage(JSON.stringify({
+            level: data.level || 'log',
+            message: String(data.message || '')
+          }));
+        }
+      } else if (data.source === 'coderecall-checks') {
+        if (window.ChecksBridge && window.ChecksBridge.postMessage) {
+          window.ChecksBridge.postMessage(JSON.stringify(data.results || []));
+        }
+      }
+    });
+
+    function buildDoc(html, css, js, extraTailScript) {
+      var safeHtml = html || '';
+      var safeCss = (css || '').replace(/<\/style>/gi, '<\\/style>');
+      var safeJs = (js || '').replace(/<\/script>/gi, '<\\/script>');
+
+      var bootstrap = [
+        '<script>',
+        '(function(){',
+        '  function send(level, args) {',
+        '    try {',
+        '      var parts = Array.prototype.slice.call(args).map(function(a){',
+        '        if (typeof a === "object" && a !== null) {',
+        '          try { return JSON.stringify(a); } catch(e) { return String(a); }',
+        '        }',
+        '        return String(a);',
+        '      });',
+        '      window.parent.postMessage({ source: "coderecall-preview", level: level, message: parts.join(" ") }, "*");',
+        '    } catch(e) {}',
+        '  }',
+        '  ["log","info","warn","error"].forEach(function(fn){',
+        '    var orig = console[fn];',
+        '    console[fn] = function(){ send(fn, arguments); if (orig) orig.apply(console, arguments); };',
+        '  });',
+        '  window.onerror = function(msg, url, line) {',
+        '    send("error", [msg + (line ? " (line " + line + ")" : "")]);',
+        '    return false;',
+        '  };',
+        '  window.addEventListener("unhandledrejection", function(e) {',
+        '    send("error", ["Unhandled Promise: " + (e.reason && e.reason.message ? e.reason.message : e.reason)]);',
+        '  });',
+        '})();',
+        '<\/script>'
+      ].join('\n');
+
+      return [
+        '<!DOCTYPE html>',
+        '<html>',
+        '<head>',
+        '<meta charset="UTF-8">',
+        '<meta name="viewport" content="width=device-width, initial-scale=1.0">',
+        '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; img-src data:; font-src data:;">',
+        '<style>' + safeCss + '</style>',
+        bootstrap,
+        '</head>',
+        '<body>',
+        safeHtml,
+        '<script>',
+        'try {\n' + safeJs + '\n} catch (err) { console.error(err && err.stack ? err.stack : String(err)); }',
+        '<\/script>',
+        extraTailScript || '',
+        '</body>',
+        '</html>'
+      ].join('\n');
+    }
+
+    window.runUserCode = function (html, css, js) {
+      var iframe = document.getElementById('sandbox');
+      iframe.srcdoc = buildDoc(html, css, js, '');
+    };
+
+    window.runReactCode = function (html, css, jsx) {
+      var iframe = document.getElementById('sandbox');
+      var runtimeSrc = (window.__REACT_RUNTIME_SOURCE__ || '').replace(/<\/script>/gi, '<\\/script>');
+      var safeJsx = JSON.stringify(jsx || '').replace(/<\/script>/gi, '<\\/script>');
+      var reactBoot = [
+        '<script>' + runtimeSrc + '<\/script>',
+        '<script>',
+        'try {',
+        '  var rootEl = document.getElementById("root") || document.body;',
+        '  window.CodeRecallReact.mount(' + safeJsx + ', rootEl);',
+        '} catch (err) {',
+        '  console.error(err && err.stack ? err.stack : String(err));',
+        '}',
+        '<\/script>'
+      ].join('\n');
+
+      iframe.srcdoc = buildDoc(html || '<div id="root"></div>', css, '', reactBoot);
+    };
+
+    window.runChecks = function (html, css, js, checks) {
+      var iframe = document.getElementById('sandbox');
+      var serializedChecks = JSON.stringify(checks || []).replace(/<\/script>/gi, '<\\/script>');
+      var checkRunner = [
+        '<script>',
+        '(function(){',
+        '  var checks = ' + serializedChecks + ';',
+        '  var results = checks.map(function(c){',
+        '    try {',
+        '      var fn = new Function(c.jsAssertion);',
+        '      return { id: c.id, passed: Boolean(fn()), detail: null };',
+        '    } catch (e) {',
+        '      return { id: c.id, passed: false, detail: String(e) };',
+        '    }',
+        '  });',
+        '  window.parent.postMessage({ source: "coderecall-checks", results: results }, "*");',
+        '})();',
+        '<\/script>'
+      ].join('\n');
+
+      iframe.srcdoc = buildDoc(html, css, js, checkRunner);
+    };
+  </script>
+</body>
+</html>
