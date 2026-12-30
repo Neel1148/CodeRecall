@@ -56,6 +56,7 @@ class _FakeAiApiClient extends ApiClient {
     required String path,
     String? token,
     Map<String, dynamic>? body,
+    Duration timeout = const Duration(seconds: 150),
   }) async {
     if (method == 'POST' && path == '/ai/generate-challenge') {
       return {

@@ -438,3 +438,361 @@ export async function answerCodeFollowUp({
     source: 'fallback',
   };
 }
+
+function buildFallbackChapterChallenge({
+  courseId = 'flutter',
+  courseTitle = 'Flutter',
+  chapterTitle = '',
+  lessonTitle = '',
+  explanation = '',
+  example = '',
+  kind = 'web',
+  backendLanguage = 'express',
+  focusPrompt = '',
+}) {
+  const topic = focusPrompt.trim() || lessonTitle || chapterTitle || courseTitle;
+  const normalizedKind = ['web', 'flutter', 'backend'].includes(kind) ? kind : 'web';
+
+  if (normalizedKind === 'flutter') {
+    const isState =
+      /riverpod|consumer|state|ref\.watch/i.test(`${topic} ${explanation}`) ||
+      courseId === 'flutter' && /riverpod/i.test(lessonTitle);
+    const isLayout = /row|column|expanded|layout|stack/i.test(`${topic} ${explanation}`);
+    const isList = /list|card|tile/i.test(`${topic} ${explanation}`);
+
+    const checks = [
+      {
+        id: 'valid-dart-structure',
+        label: 'Valid Dart syntax & Widget build() method',
+        jsAssertion: '',
+        expectedOutput: 'Widget build\\(',
+      },
+      {
+        id: 'has-widget-class',
+        label: isState
+          ? 'Defines a ConsumerWidget or StatefulWidget'
+          : 'Defines a StatelessWidget or StatefulWidget',
+        jsAssertion: '',
+        expectedOutput: isState
+          ? 'ConsumerWidget|StatefulWidget'
+          : 'StatelessWidget|StatefulWidget',
+      },
+      {
+        id: 'has-chapter-widgets',
+        label: isLayout
+          ? 'Uses Row, Column, or Expanded layout widgets'
+          : isList
+            ? 'Uses ListView or Card widgets'
+            : 'Uses Scaffold, Card, or Text widgets',
+        jsAssertion: '',
+        expectedOutput: isLayout
+          ? 'Row\\(|Column\\(|Expanded\\('
+          : isList
+            ? 'ListView|Card\\('
+            : 'Scaffold\\(|Card\\(|Text\\(',
+      },
+    ];
+
+    return {
+      title: `${courseTitle}: ${topic}`,
+      description: `Build a Flutter widget from memory for "${topic}".`,
+      kind: 'flutter',
+      backendLanguage: 'express',
+      requirements: [
+        isState
+          ? 'Extend ConsumerWidget (or StatefulWidget) and implement build()'
+          : 'Extend StatelessWidget or StatefulWidget and implement Widget build(BuildContext context)',
+        isLayout
+          ? 'Arrange UI with Column, Row, and Expanded widgets'
+          : 'Use Material widgets like Scaffold, Card, Text, or ElevatedButton',
+        focusPrompt.trim()
+          ? `Include custom focus: ${focusPrompt.trim()}`
+          : `Apply concepts from ${chapterTitle || lessonTitle}`,
+      ],
+      checks,
+      referenceHtml: '',
+      referenceCss: '',
+      referenceJs:
+        example ||
+        'class PracticeWidget extends StatelessWidget {\n  const PracticeWidget({super.key});\n\n  @override\n  Widget build(BuildContext context) {\n    return Scaffold(\n      appBar: AppBar(title: const Text("Practice")),\n      body: const Center(child: Card(child: Padding(padding: EdgeInsets.all(16), child: Text("Hello Widget")))),\n    );\n  }\n}',
+      practiceQuestions: [
+        {
+          question: `In ${courseTitle} (${chapterTitle || lessonTitle}), what is the purpose of Widget build(BuildContext context)?`,
+          options: [
+            'It describes the part of the user interface represented by the widget',
+            'It compiles Dart code to SQL',
+            'It starts an Express HTTP server',
+            'It deletes unused state variables',
+          ],
+          correctIndex: 0,
+          explanation: 'build() returns the widget subtree that Flutter renders for this widget.',
+        },
+        {
+          question: `When practicing "${topic}", when does Flutter re-run build()?`,
+          options: [
+            'Only once when the phone boots',
+            'When state changes via setState() or watched providers update',
+            'Every millisecond on a background thread',
+            'Never after first render',
+          ],
+          correctIndex: 1,
+          explanation: 'Calling setState() or updating a watched provider schedules a rebuild.',
+        },
+      ],
+      source: 'fallback',
+    };
+  }
+
+  if (normalizedKind === 'backend') {
+    const isMongo = courseId === 'mongodb' || backendLanguage === 'mongodb';
+    return {
+      title: `${courseTitle}: ${topic}`,
+      description: `Write a ${courseTitle} script from memory for "${topic}".`,
+      kind: 'backend',
+      backendLanguage: backendLanguage || (isMongo ? 'mongodb' : 'express'),
+      requirements: [
+        'Execute without runtime errors (exit code 0)',
+        isMongo
+          ? 'Query or filter documents and print JSON output with console.log'
+          : 'Define route/handler logic and print expected JSON output with console.log',
+        focusPrompt.trim()
+          ? `Address custom focus: ${focusPrompt.trim()}`
+          : `Demonstrate ${chapterTitle || lessonTitle}`,
+      ],
+      checks: [
+        {
+          id: 'exit-zero',
+          label: 'Runs cleanly with exit code 0',
+          jsAssertion: '',
+          expectedOutput: '',
+        },
+        {
+          id: 'has-output',
+          label: 'Prints structured JSON or status output',
+          jsAssertion: '',
+          expectedOutput: '\\{.*\\}|ok|200|items',
+        },
+      ],
+      referenceHtml: '',
+      referenceCss: '',
+      referenceJs:
+        example ||
+        'console.log(JSON.stringify({ ok: true, topic: "practice", status: 200 }));',
+      practiceQuestions: [
+        {
+          question: `In ${courseTitle} (${chapterTitle || lessonTitle}), why is input validation important before processing?`,
+          options: [
+            'It prevents malformed payloads and returns clear 400 errors early',
+            'It disables JSON parsing',
+            'It skips authentication',
+            'It slows down database indexes',
+          ],
+          correctIndex: 0,
+          explanation: 'Validating inputs early protects handlers and databases from invalid data.',
+        },
+        {
+          question: `Which HTTP status code indicates a client sent invalid or missing request fields?`,
+          options: ['200 OK', '400 Bad Request', '301 Moved', '503 Unavailable'],
+          correctIndex: 1,
+          explanation: '400 Bad Request signals a client validation error.',
+        },
+      ],
+      source: 'fallback',
+    };
+  }
+
+  // Web (HTML / CSS / JS / React)
+  const needsGrid = /grid/i.test(`${topic} ${explanation}`);
+  const needsForm = /form|input|box model|validation/i.test(`${topic} ${explanation}`);
+  const checks = [
+    {
+      id: 'has-content',
+      label: 'Renders visible semantic HTML content',
+      jsAssertion:
+        'return (document.body.textContent || "").trim().length > 0 && document.body.children.length > 0;',
+    },
+    needsForm
+      ? {
+          id: 'has-form-controls',
+          label: 'Includes form/input or button controls',
+          jsAssertion:
+            'return document.querySelector("form, input, button") !== null;',
+        }
+      : {
+          id: 'has-interactive-or-nav',
+          label: 'Includes semantic container or interactive element',
+          jsAssertion:
+            'return document.querySelector("nav, main, section, .card, button") !== null;',
+        },
+    needsGrid
+      ? {
+          id: 'uses-grid-css',
+          label: 'Uses CSS Grid in <style>',
+          jsAssertion:
+            'return Array.from(document.querySelectorAll("style")).some((s) => /display\\s*:\\s*grid/i.test(s.textContent || ""));',
+        }
+      : {
+          id: 'uses-css-rules',
+          label: 'Includes CSS styling rules',
+          jsAssertion:
+            'return Array.from(document.querySelectorAll("style")).some((s) => (s.textContent || "").trim().length > 10);',
+        },
+  ];
+
+  return {
+    title: `${courseTitle}: ${topic}`,
+    description: `Build a web component from memory for "${topic}".`,
+    kind: 'web',
+    backendLanguage: 'express',
+    requirements: [
+      'Use semantic HTML elements for structure',
+      needsGrid ? 'Style layout with CSS Grid (display: grid)' : 'Apply clean CSS layout and spacing',
+      focusPrompt.trim()
+        ? `Include custom focus: ${focusPrompt.trim()}`
+        : `Demonstrate ${chapterTitle || lessonTitle}`,
+    ],
+    checks,
+    referenceHtml:
+      '<section class="card">\n  <h2>Practice Task</h2>\n  <p>Built from memory.</p>\n  <button class="action-btn">Run</button>\n</section>',
+    referenceCss:
+      '.card { padding: 16px; border: 2px solid #27324a; border-radius: 8px; }\n.action-btn { margin-top: 8px; padding: 8px 12px; }',
+    referenceJs:
+      'const btn = document.querySelector(".action-btn");\nif (btn) btn.addEventListener("click", () => btn.classList.toggle("active"));',
+    practiceQuestions: [
+      {
+        question: `In ${courseTitle} (${chapterTitle || lessonTitle}), why prefer semantic HTML tags over generic <div>s?`,
+        options: [
+          'They improve accessibility, SEO, and code readability',
+          'They make JavaScript run 10x faster',
+          'They remove the need for CSS',
+          'They automatically connect to MongoDB',
+        ],
+        correctIndex: 0,
+        explanation: 'Semantic tags convey meaning to assistive tech, browsers, and developers.',
+      },
+      {
+        question: `What is the cleanest way to wire a click handler in modern JavaScript?`,
+        options: [
+          'element.addEventListener("click", handler)',
+          'element.onTap = handler',
+          'window.click(element)',
+          'document.listen("click")',
+        ],
+        correctIndex: 0,
+        explanation: 'addEventListener supports multiple listeners without overwriting existing handlers.',
+      },
+    ],
+    source: 'fallback',
+  };
+}
+
+export async function generateChapterChallenge({
+  courseId,
+  courseTitle,
+  chapterTitle,
+  lessonTitle,
+  explanation,
+  example,
+  kind = 'web',
+  backendLanguage = 'express',
+  focusPrompt = '',
+}) {
+  const normalizedKind = ['web', 'flutter', 'backend'].includes(kind) ? kind : 'web';
+  const prompt = [
+    `Create a coding recall challenge and 2 multiple-choice practice questions for a learner studying ${courseTitle} (${chapterTitle || lessonTitle}).`,
+    focusPrompt ? `Learner custom focus: ${focusPrompt}` : '',
+    `Lesson explanation: ${(explanation || '').slice(0, 800)}`,
+    `Lesson example:\n${(example || '').slice(0, 800)}`,
+    'Return strict JSON with keys:',
+    '- "title": short string',
+    '- "description": 1-sentence string',
+    '- "requirements": array of 3-4 concise strings',
+    normalizedKind === 'web'
+      ? '- "checks": array of 3 objects { "id": string, "label": string, "jsAssertion": string } where jsAssertion is a JS function body returning a boolean.'
+      : '- "checks": array of 3 objects { "id": string, "label": string, "expectedOutput": string } where expectedOutput is a regex pattern.',
+    '- "practiceQuestions": array of 2 objects { "question": string, "options": array of 4 strings, "correctIndex": number, "explanation": string }',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+  const geminiText = await callGemini(prompt).catch(() => null);
+  if (geminiText) {
+    try {
+      const cleaned = geminiText.replace(/```json|```/g, '').trim();
+      const parsed = JSON.parse(cleaned);
+      const rawChecks = Array.isArray(parsed.checks) ? parsed.checks : [];
+      const checks = rawChecks
+        .filter((c) => c && typeof c.id === 'string' && typeof c.label === 'string')
+        .slice(0, 5)
+        .map((c) => ({
+          id: c.id.trim(),
+          label: c.label.trim(),
+          jsAssertion: typeof c.jsAssertion === 'string' ? c.jsAssertion : '',
+          expectedOutput: typeof c.expectedOutput === 'string' ? c.expectedOutput : undefined,
+        }))
+        .filter((c) =>
+          normalizedKind === 'web'
+            ? c.jsAssertion.trim().length > 0
+            : (c.expectedOutput || '').trim().length > 0 || c.id === 'valid-dart-structure' || c.id === 'exit-zero'
+        );
+
+      const requirements = Array.isArray(parsed.requirements)
+        ? parsed.requirements.map((r) => String(r).trim()).filter(Boolean).slice(0, 5)
+        : [];
+      const practiceQuestions = Array.isArray(parsed.practiceQuestions)
+        ? parsed.practiceQuestions
+            .filter(
+              (q) =>
+                q &&
+                typeof q.question === 'string' &&
+                Array.isArray(q.options) &&
+                q.options.length >= 2 &&
+                typeof q.correctIndex === 'number'
+            )
+            .slice(0, 3)
+        : [];
+
+      if (checks.length > 0 && requirements.length > 0) {
+        const fallback = buildFallbackChapterChallenge({
+          courseId,
+          courseTitle,
+          chapterTitle,
+          lessonTitle,
+          explanation,
+          example,
+          kind: normalizedKind,
+          backendLanguage,
+          focusPrompt,
+        });
+        return {
+          title: String(parsed.title || fallback.title).trim(),
+          description: String(parsed.description || fallback.description).trim(),
+          kind: normalizedKind,
+          backendLanguage: backendLanguage || fallback.backendLanguage,
+          requirements,
+          checks,
+          referenceHtml: fallback.referenceHtml,
+          referenceCss: fallback.referenceCss,
+          referenceJs: fallback.referenceJs,
+          practiceQuestions:
+            practiceQuestions.length > 0 ? practiceQuestions : fallback.practiceQuestions,
+          source: 'gemini',
+        };
+      }
+    } catch {
+      // Fall through to deterministic fallback
+    }
+  }
+
+  return buildFallbackChapterChallenge({
+    courseId,
+    courseTitle,
+    chapterTitle,
+    lessonTitle,
+    explanation,
+    example,
+    kind: normalizedKind,
+    backendLanguage,
+    focusPrompt,
+  });
+}

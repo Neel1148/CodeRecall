@@ -30,7 +30,7 @@ class HomeScreen extends ConsumerWidget {
       orElse: () => LessonCatalog.all.first,
     );
 
-    final featuredCourses = LessonCatalog.all.take(4).toList();
+    final featuredCourses = LessonCatalog.courses.take(4).toList();
 
     return Scaffold(
       appBar: AppBar(
@@ -136,17 +136,24 @@ class HomeScreen extends ConsumerWidget {
               childAspectRatio: 1.35,
             ),
             itemBuilder: (context, index) {
-              final lesson = featuredCourses[index];
-              final isDone = progress.completedLessonIds.contains(lesson.id);
+              final course = featuredCourses[index];
+              final doneInCourse = course.chapters
+                  .where((c) => progress.completedLessonIds.contains(c.id))
+                  .length;
+              final nextChapter = course.chapters.firstWhere(
+                (c) => !progress.completedLessonIds.contains(c.id),
+                orElse: () => course.chapters.first,
+              );
               return AppCard(
                 padding: const EdgeInsets.all(14),
-                onTap: () => context.push('${AppRoutes.lesson}?id=${lesson.id}'),
+                onTap: () =>
+                    context.push('${AppRoutes.lesson}?id=${nextChapter.id}'),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisAlignment: MainAxisAlignment.end,
                   children: [
                     Text(
-                      lesson.trackTitle,
+                      course.title,
                       style: const TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w800,
@@ -155,7 +162,7 @@ class HomeScreen extends ConsumerWidget {
                     ),
                     const SizedBox(height: 3),
                     Text(
-                      isDone ? '1 of 1 done' : '0 of 1 lessons',
+                      '$doneInCourse of ${course.chapters.length} chapters',
                       style: const TextStyle(
                         fontSize: 12,
                         color: AppColors.muted,

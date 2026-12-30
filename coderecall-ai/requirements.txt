@@ -1,0 +1,15 @@
+# Core ML & QLoRA training dependencies (tested for Python 3.10/3.11 on WSL2 Ubuntu 22.04 + CUDA 12.x)
+# Install PyTorch CUDA first inside WSL2 venv:
+#   pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu124
+
+transformers>=4.51.0,<5.0.0
+datasets>=3.2.0,<4.0.0
+accelerate>=1.3.0,<2.0.0
+peft>=0.14.0,<1.0.0
+trl>=0.15.0,<1.0.0
+bitsandbytes>=0.45.0,<1.0.0
+huggingface_hub>=0.28.0
+sentencepiece>=0.2.0
+protobuf>=4.25.0
+python-dotenv>=1.0.1
+psutil>=6.1.0

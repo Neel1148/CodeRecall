@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../../core/network/api_client.dart';
 import '../../../core/router/app_router.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
@@ -9,8 +10,10 @@ import '../../../shared/models/challenge.dart';
 import '../../../shared/widgets/app_card.dart';
 import '../../ai_mentor/presentation/ai_mentor_sheet.dart';
 import '../../auth/state/auth_state.dart';
+import '../../learn/data/lesson_catalog.dart';
 import '../../playground/presentation/widgets/code_mirror_editor.dart';
 import '../data/challenge_catalog.dart';
+import '../data/challenge_generator_service.dart';
 import '../data/recall_check_evaluator.dart';
 import '../state/recall_state.dart';
 import '../../progress/state/active_time_tracker.dart';
@@ -267,6 +270,153 @@ class _RecallScreenState extends ConsumerState<RecallScreen> {
     context.push('${AppRoutes.result}?id=${challenge.id}');
   }
 
+  Future<void> _openCourseChapterGenerator() async {
+    final courses = LessonCatalog.courses;
+    var selectedCourse = courses.first;
+    var selectedChapter = selectedCourse.chapters.first;
+    final focusCtrl = TextEditingController();
+    var generating = false;
+
+    final generatedChallenge = await showModalBottomSheet<Challenge>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.card,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            return Padding(
+              padding: EdgeInsets.fromLTRB(
+                16,
+                16,
+                16,
+                MediaQuery.of(ctx).viewInsets.bottom + 16,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Generate Task from Course & Chapter',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.text,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    initialValue: selectedCourse.id,
+                    decoration: const InputDecoration(
+                      labelText: 'Course',
+                      isDense: true,
+                    ),
+                    items: courses
+                        .map(
+                          (c) => DropdownMenuItem(
+                            value: c.id,
+                            child: Text(c.title),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: (id) {
+                      if (id == null) return;
+                      final next = courses.firstWhere((c) => c.id == id);
+                      setSheetState(() {
+                        selectedCourse = next;
+                        selectedChapter = next.chapters.first;
+                      });
+                    },
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    initialValue: selectedChapter.id,
+                    decoration: const InputDecoration(
+                      labelText: 'Chapter',
+                      isDense: true,
+                    ),
+                    items: selectedCourse.chapters
+                        .map(
+                          (ch) => DropdownMenuItem(
+                            value: ch.id,
+                            child: Text(
+                              'Ch ${ch.chapterNumber}: ${ch.title}',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: (id) {
+                      if (id == null) return;
+                      final next = selectedCourse.chapters.firstWhere(
+                        (ch) => ch.id == id,
+                      );
+                      setSheetState(() => selectedChapter = next);
+                    },
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: focusCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Custom focus (optional)',
+                      hintText: 'e.g. StatefulWidget counter or Flexbox',
+                      isDense: true,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton.icon(
+                      onPressed: generating
+                          ? null
+                          : () async {
+                              setSheetState(() => generating = true);
+                              final auth = ref.read(authProvider).value;
+                              final gen = ChallengeGeneratorService(
+                                ref.read(apiClientProvider),
+                              );
+                              final result = await gen.generateFromLesson(
+                                lesson: selectedChapter,
+                                focusPrompt: focusCtrl.text.trim(),
+                                baseUrl: auth?.isSignedIn == true
+                                    ? auth?.baseUrl
+                                    : null,
+                                token: auth?.isSignedIn == true
+                                    ? auth?.token
+                                    : null,
+                              );
+                              await ref
+                                  .read(customChallengesProvider.notifier)
+                                  .saveChallenge(result.challenge);
+                              if (ctx.mounted) {
+                                Navigator.of(ctx).pop(result.challenge);
+                              }
+                            },
+                      icon: generating
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.auto_awesome_rounded, size: 18),
+                      label: Text(
+                        generating ? 'Generating...' : 'Create & Start Task',
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+    focusCtrl.dispose();
+
+    if (generatedChallenge != null && mounted) {
+      await _selectChallenge(generatedChallenge.id);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final allChallenges = ref.watch(allChallengesProvider);
@@ -314,42 +464,58 @@ class _RecallScreenState extends ConsumerState<RecallScreen> {
           // Off-layout sandboxed check runner
           RecallCheckRunner(controller: _checkRunnerController),
 
-          // Challenge picker
+          // Challenge picker + Course/Chapter task generator
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-              decoration: BoxDecoration(
-                color: AppColors.card,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: AppColors.border, width: 2),
-              ),
-              child: DropdownButtonHideUnderline(
-                child: DropdownButton<String>(
-                  key: const Key('challenge-picker'),
-                  value: challenge.id,
-                  isExpanded: true,
-                  dropdownColor: AppColors.card,
-                  style: const TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.text,
-                  ),
-                  items: allChallenges
-                      .map(
-                        (c) => DropdownMenuItem<String>(
-                          value: c.id,
-                          child: Text(c.title),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.card,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: AppColors.border, width: 2),
+                    ),
+                    child: DropdownButtonHideUnderline(
+                      child: DropdownButton<String>(
+                        key: const Key('challenge-picker'),
+                        value: challenge.id,
+                        isExpanded: true,
+                        dropdownColor: AppColors.card,
+                        style: const TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.text,
                         ),
-                      )
-                      .toList(),
-                  onChanged: (nextId) {
-                    if (nextId != null) {
-                      _selectChallenge(nextId);
-                    }
-                  },
+                        items: allChallenges
+                            .map(
+                              (c) => DropdownMenuItem<String>(
+                                value: c.id,
+                                child: Text(c.title),
+                              ),
+                            )
+                            .toList(),
+                        onChanged: (nextId) {
+                          if (nextId != null) {
+                            _selectChallenge(nextId);
+                          }
+                        },
+                      ),
+                    ),
+                  ),
                 ),
-              ),
+                const SizedBox(width: 8),
+                IconButton.outlined(
+                  key: const Key('course-task-generator-button'),
+                  tooltip: 'Generate task from course & chapter',
+                  onPressed: _openCourseChapterGenerator,
+                  icon: const Icon(Icons.school_rounded, size: 20),
+                ),
+              ],
             ),
           ),
 

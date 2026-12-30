@@ -47,7 +47,7 @@ class AiMentorService {
       return const AiHintResult(
         level: 'hint',
         message:
-            'Sign in on Profile to use the Gemini AI Mentor. Offline lessons and deterministic checks still work without AI.',
+            'Sign in on Profile to use the CodeRecall AI Mentor. Offline lessons and deterministic checks still work without AI.',
       );
     }
 
@@ -78,7 +78,7 @@ class AiMentorService {
     final auth = _ref.read(authProvider).value;
     if (auth == null || !auth.isSignedIn || auth.token == null) {
       return const AiAnalysisResult(
-        summary: 'Sign in on Profile to analyze code with Gemini AI.',
+        summary: 'Sign in on Profile to analyze code with CodeRecall AI.',
         concepts: [],
         questions: [],
       );

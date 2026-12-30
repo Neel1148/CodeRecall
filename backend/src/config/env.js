@@ -21,5 +21,11 @@ export const env = {
   nodeEnv: process.env.NODE_ENV || 'development',
   geminiApiKey: process.env.GEMINI_API_KEY || '',
   geminiModel: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
-  aiDailyLimit: Number(process.env.AI_DAILY_LIMIT || 20),
+  aiProvider: (process.env.AI_PROVIDER || 'gemini').toLowerCase(),
+  localAiUrl: (process.env.LOCAL_AI_URL || 'http://127.0.0.1:8000').replace(/\/+$/, ''),
+  aiDailyLimit: Number(
+    (process.env.AI_PROVIDER || '').toLowerCase() === 'local'
+      ? process.env.LOCAL_AI_DAILY_LIMIT || process.env.AI_DAILY_LIMIT || 100
+      : process.env.AI_DAILY_LIMIT || 20
+  ),
 };

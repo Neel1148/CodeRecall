@@ -1,0 +1,18 @@
+{
+  "total_examples": 69,
+  "splits": {
+    "train": 51,
+    "validation": 9,
+    "test": 9
+  },
+  "categories": {
+    "dart": 10,
+    "flutter": 15,
+    "javascript": 7,
+    "react": 7,
+    "nodejs_express": 7,
+    "mongodb": 6,
+    "coding_practice": 11,
+    "memory_recall": 6
+  }
+}

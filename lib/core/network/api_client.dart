@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -21,6 +22,7 @@ class ApiClient {
     required String path,
     String? token,
     Map<String, dynamic>? body,
+    Duration timeout = const Duration(seconds: 150),
   }) async {
     final normalizedBase = baseUrl.endsWith('/')
         ? baseUrl.substring(0, baseUrl.length - 1)
@@ -29,7 +31,7 @@ class ApiClient {
 
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
     try {
-      final req = await client.openUrl(method, uri);
+      final req = await client.openUrl(method, uri).timeout(timeout);
       req.headers.set(HttpHeaders.contentTypeHeader, 'application/json');
       if (token != null && token.isNotEmpty) {
         req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
@@ -38,8 +40,8 @@ class ApiClient {
         req.write(jsonEncode(body));
       }
 
-      final res = await req.close();
-      final raw = await res.transform(utf8.decoder).join();
+      final res = await req.close().timeout(timeout);
+      final raw = await res.transform(utf8.decoder).join().timeout(timeout);
       final decoded = raw.isEmpty
           ? <String, dynamic>{}
           : (jsonDecode(raw) as Map<String, dynamic>);
@@ -51,6 +53,16 @@ class ApiClient {
         );
       }
       return decoded;
+    } on TimeoutException {
+      throw const ApiException(
+        504,
+        'Request timed out. The local AI server may still be warming up—please try again.',
+      );
+    } on SocketException {
+      throw const ApiException(
+        503,
+        'Cannot reach the CodeRecall backend. Check that the server is running and reachable.',
+      );
     } finally {
       client.close(force: true);
     }

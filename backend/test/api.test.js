@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import request from 'supertest';
 import { createApp } from '../src/app.js';
+import { env } from '../src/config/env.js';
 import { runIsolatedJob } from '../src/workers/executionWorker.js';
 
 function createMemoryStore() {
@@ -192,7 +193,12 @@ function createMemoryStore() {
   };
 }
 
-test('auth, onboarding, project sync, ownership & file validation', async () => {
+test('auth, onboarding, project sync, ownership & file validation', async (t) => {
+  const prevProvider = env.aiProvider;
+  env.aiProvider = 'gemini';
+  t.after(() => {
+    env.aiProvider = prevProvider;
+  });
   const app = createApp({ store: createMemoryStore() });
 
   // Register user A
@@ -513,4 +519,53 @@ test('isolated worker executes Express and MongoDB recall challenge solutions wi
   });
   assert.equal(mongoOut.exitCode, 0);
   assert.match(mongoOut.stdout, /"topic"\s*:\s*"Recall"/);
+});
+
+test('learning paths include full multi-chapter courses and /ai/generate-chapter-challenge creates chapter tasks', async (t) => {
+  const prevProvider = env.aiProvider;
+  env.aiProvider = 'gemini';
+  t.after(() => {
+    env.aiProvider = prevProvider;
+  });
+
+  const store = createMemoryStore();
+  const app = createApp({ store });
+
+  const pathsRes = await request(app).get('/learning/paths');
+  assert.equal(pathsRes.status, 200);
+  assert.equal(pathsRes.body.paths.length, 8);
+  const flutterPath = pathsRes.body.paths.find((p) => p.id === 'flutter');
+  assert.ok(flutterPath);
+  assert.ok(flutterPath.lessons.length >= 5);
+
+  const reg = await request(app).post('/auth/register').send({
+    email: 'chapter@example.com',
+    password: 'password123',
+    name: 'Chapter Tester',
+  });
+  const token = reg.body.token;
+
+  const flutterChallengeRes = await request(app)
+    .post('/ai/generate-chapter-challenge')
+    .set('Authorization', `Bearer ${token}`)
+    .send({
+      courseId: 'flutter',
+      courseTitle: 'Flutter',
+      chapterTitle: 'Widgets & Widget Tree',
+      lessonTitle: 'Widgets: Stateless vs Stateful',
+      explanation: 'StatelessWidget and StatefulWidget build UI trees.',
+      kind: 'flutter',
+      focusPrompt: 'Counter widget with ElevatedButton',
+    });
+
+  assert.equal(flutterChallengeRes.status, 200);
+  assert.equal(flutterChallengeRes.body.kind, 'flutter');
+  assert.ok(Array.isArray(flutterChallengeRes.body.requirements));
+  assert.ok(flutterChallengeRes.body.requirements.length >= 2);
+  assert.ok(Array.isArray(flutterChallengeRes.body.checks));
+  assert.ok(
+    flutterChallengeRes.body.checks.some((c) => c.id === 'valid-dart-structure')
+  );
+  assert.ok(Array.isArray(flutterChallengeRes.body.practiceQuestions));
+  assert.ok(flutterChallengeRes.body.practiceQuestions.length >= 2);
 });

@@ -284,6 +284,7 @@ class _FakeBackendWorkerApi extends ApiClient {
     required String path,
     String? token,
     Map<String, dynamic>? body,
+    Duration timeout = const Duration(seconds: 150),
   }) async {
     return {
       'job': {

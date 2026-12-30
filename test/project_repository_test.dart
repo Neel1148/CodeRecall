@@ -23,6 +23,7 @@ class _FakeApiClient extends ApiClient {
     required String path,
     String? token,
     Map<String, dynamic>? body,
+    Duration timeout = const Duration(seconds: 150),
   }) async {
     calls.add((method: method, path: path, body: body));
     if (method == 'GET' && path == '/projects') {

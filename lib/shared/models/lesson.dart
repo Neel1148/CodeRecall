@@ -1,3 +1,5 @@
+import 'challenge.dart';
+
 class LessonRecallCheck {
   const LessonRecallCheck({
     required this.question,
@@ -15,7 +17,13 @@ class Lesson {
     required this.id,
     required this.trackId,
     required this.trackTitle,
-    required this.category, // 'flutter' | 'mern'
+    required this.category, // 'flutter' | 'mern' | 'web'
+    this.chapterNumber = 1,
+    this.chapterTitle = '',
+    this.challengeId,
+    this.practiceKind = ChallengeKind.web,
+    this.backendLanguage = 'express',
+    this.practiceKeywords = const [],
     required this.title,
     required this.explanation,
     required this.example,
@@ -27,6 +35,12 @@ class Lesson {
   final String trackId;
   final String trackTitle;
   final String category;
+  final int chapterNumber;
+  final String chapterTitle;
+  final String? challengeId;
+  final ChallengeKind practiceKind;
+  final String backendLanguage;
+  final List<String> practiceKeywords;
   final String title;
   final String explanation;
   final String example;

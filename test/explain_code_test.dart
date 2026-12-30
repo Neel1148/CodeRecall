@@ -35,6 +35,7 @@ class _FakeExplainApiClient extends ApiClient {
     required String path,
     String? token,
     Map<String, dynamic>? body,
+    Duration timeout = const Duration(seconds: 150),
   }) async {
     calls.add((path: path, body: body));
     if (path == '/ai/explain') {
