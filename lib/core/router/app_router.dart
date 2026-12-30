@@ -1,4 +1,5 @@
 import 'package:go_router/go_router.dart';
+import '../../features/ai_mentor/presentation/explain_code_screen.dart';
 import '../../features/auth/presentation/auth_screen.dart';
 import '../../features/backend_sandbox/presentation/backend_sandbox_screen.dart';
 import '../../features/flutter_studio/presentation/flutter_studio_screen.dart';
@@ -9,6 +10,9 @@ import '../../features/onboarding/presentation/onboarding_screen.dart';
 import '../../features/playground/presentation/code_screen.dart';
 import '../../features/playground/presentation/playground_screen.dart';
 import '../../features/profile/presentation/profile_screen.dart';
+import '../../features/progress/presentation/progress_dashboard_screen.dart';
+import '../../features/recall/presentation/create_challenge_screen.dart';
+import '../../features/recall/presentation/due_review_screen.dart';
 import '../../features/recall/presentation/recall_screen.dart';
 import '../../features/recall/presentation/result_screen.dart';
 import '../../shared/widgets/app_shell.dart';
@@ -22,6 +26,10 @@ abstract final class AppRoutes {
   static const String profile = '/profile';
   static const String playground = '/playground';
   static const String result = '/result';
+  static const String dueReview = '/due-review';
+  static const String createChallenge = '/create-challenge';
+  static const String progressDashboard = '/progress-dashboard';
+  static const String explainCode = '/explain-code';
   static const String auth = '/auth';
   static const String onboarding = '/onboarding';
   static const String lesson = '/lesson';
@@ -95,6 +103,25 @@ final GoRouter appRouter = GoRouter(
         final targetId = state.uri.queryParameters['id'];
         return ResultScreen(targetId: targetId);
       },
+    ),
+    GoRoute(
+      path: AppRoutes.dueReview,
+      builder: (context, state) => const DueReviewScreen(),
+    ),
+    GoRoute(
+      path: AppRoutes.createChallenge,
+      builder: (context, state) {
+        final projectId = state.uri.queryParameters['projectId'] ?? '';
+        return CreateChallengeScreen(projectId: projectId);
+      },
+    ),
+    GoRoute(
+      path: AppRoutes.progressDashboard,
+      builder: (context, state) => const ProgressDashboardScreen(),
+    ),
+    GoRoute(
+      path: AppRoutes.explainCode,
+      builder: (context, state) => const ExplainCodeScreen(),
     ),
     GoRoute(
       path: AppRoutes.auth,

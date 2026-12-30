@@ -171,7 +171,7 @@ console.log('Found docs:', JSON.stringify(due));''',
                 _output,
                 style: AppTheme.codeStyle(
                   fontSize: 12,
-                  color: _isError ? AppColors.error : AppColors.success,
+                  color: _isError ? AppColors.error : const Color(0xFF15803D),
                 ),
               ),
             ),

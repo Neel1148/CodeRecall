@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../shared/widgets/app_card.dart';
+import '../../progress/state/active_time_tracker.dart';
 import '../../progress/state/progress_state.dart';
 import '../data/lesson_catalog.dart';
 
@@ -19,6 +20,24 @@ class LessonDetailScreen extends ConsumerStatefulWidget {
 class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
   int? _selectedOption;
   bool _submitted = false;
+  late final ProgressNotifier _progressNotifier;
+  late final ActiveTimeTracker _activeTracker;
+
+  @override
+  void initState() {
+    super.initState();
+    _progressNotifier = ref.read(progressProvider.notifier);
+    _activeTracker = ActiveTimeTracker(
+      now: ref.read(clockProvider),
+      onFlush: (elapsed) => _progressNotifier.recordActiveTime(elapsed),
+    )..start();
+  }
+
+  @override
+  void dispose() {
+    _activeTracker.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -98,7 +117,7 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
                     lesson.example,
                     style: AppTheme.codeStyle(
                       fontSize: 12.5,
-                      color: AppColors.secondary,
+                      color: AppColors.text,
                     ),
                   ),
                 ),
@@ -203,6 +222,7 @@ class _LessonDetailScreenState extends ConsumerState<LessonDetailScreen> {
                     onPressed: _selectedOption == null
                         ? null
                         : () async {
+                            _activeTracker.flushAndContinue();
                             setState(() => _submitted = true);
                             final passed =
                                 _selectedOption ==

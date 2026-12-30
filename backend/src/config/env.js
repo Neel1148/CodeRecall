@@ -4,6 +4,12 @@ dotenv.config();
 
 export const env = {
   port: Number(process.env.PORT || 4000),
+  dbClient: (process.env.DB_CLIENT || 'mariadb').toLowerCase(),
+  mariadbHost: process.env.MARIADB_HOST || '127.0.0.1',
+  mariadbPort: Number(process.env.MARIADB_PORT || 3306),
+  mariadbUser: process.env.MARIADB_USER || 'root',
+  mariadbPassword: process.env.MARIADB_PASSWORD || '',
+  mariadbDatabase: process.env.MARIADB_DATABASE || 'coderecall',
   mongodbUri: process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/coderecall',
   jwtSecret:
     process.env.JWT_SECRET ||

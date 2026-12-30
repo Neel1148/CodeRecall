@@ -8,7 +8,7 @@ import '../../../shared/widgets/app_card.dart';
 import '../../progress/state/progress_state.dart';
 import '../data/lesson_catalog.dart';
 
-/// Learn tab: Dart, Flutter, HTML/CSS, JavaScript, React, Node, Express, MongoDB.
+/// Learn tab in Neo-brutalism style: filter pills + 2-column course cards.
 class LearnScreen extends ConsumerStatefulWidget {
   const LearnScreen({super.key});
 
@@ -32,7 +32,7 @@ class _LearnScreenState extends ConsumerState<LearnScreen> {
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+            padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
             child: Row(
               children: [
                 _FilterPill(
@@ -42,13 +42,13 @@ class _LearnScreenState extends ConsumerState<LearnScreen> {
                 ),
                 const SizedBox(width: 8),
                 _FilterPill(
-                  label: 'Flutter & Dart',
+                  label: 'Flutter',
                   selected: _filter == 'flutter',
                   onTap: () => setState(() => _filter = 'flutter'),
                 ),
                 const SizedBox(width: 8),
                 _FilterPill(
-                  label: 'MERN Stack',
+                  label: 'MERN',
                   selected: _filter == 'mern',
                   onTap: () => setState(() => _filter = 'mern'),
                 ),
@@ -65,7 +65,8 @@ class _LearnScreenState extends ConsumerState<LearnScreen> {
                 final done = progress.completedLessonIds.contains(lesson.id);
 
                 return AppCard(
-                  onTap: () => context.push('${AppRoutes.lesson}?id=${lesson.id}'),
+                  onTap: () =>
+                      context.push('${AppRoutes.lesson}?id=${lesson.id}'),
                   child: Row(
                     children: [
                       Expanded(
@@ -76,8 +77,8 @@ class _LearnScreenState extends ConsumerState<LearnScreen> {
                               lesson.trackTitle,
                               style: AppTheme.codeStyle(
                                 fontSize: 11,
-                                color: AppColors.secondary,
-                                fontWeight: FontWeight.w600,
+                                color: AppColors.accent,
+                                fontWeight: FontWeight.w700,
                               ),
                             ),
                             const SizedBox(height: 4),
@@ -85,7 +86,7 @@ class _LearnScreenState extends ConsumerState<LearnScreen> {
                               lesson.title,
                               style: const TextStyle(
                                 fontSize: 15,
-                                fontWeight: FontWeight.w600,
+                                fontWeight: FontWeight.w800,
                                 color: AppColors.text,
                               ),
                             ),
@@ -96,13 +97,13 @@ class _LearnScreenState extends ConsumerState<LearnScreen> {
                         const Icon(
                           Icons.check_circle_rounded,
                           color: AppColors.success,
-                          size: 20,
+                          size: 22,
                         )
                       else
                         const Icon(
-                          Icons.arrow_forward_ios_rounded,
-                          size: 14,
-                          color: AppColors.muted,
+                          Icons.arrow_forward_rounded,
+                          size: 18,
+                          color: AppColors.text,
                         ),
                     ],
                   ),
@@ -132,9 +133,9 @@ class _FilterPill extends StatelessWidget {
     return ChoiceChip(
       label: Text(label),
       selected: selected,
-      selectedColor: AppColors.accent.withValues(alpha: 0.25),
-      backgroundColor: AppColors.card,
-      side: BorderSide(color: selected ? AppColors.accent : AppColors.border),
+      selectedColor: AppColors.accent,
+      backgroundColor: AppColors.surface,
+      side: const BorderSide(color: AppColors.border, width: 1.5),
       onSelected: (_) => onTap(),
     );
   }

@@ -40,36 +40,101 @@ function createMemoryStore() {
       return user;
     },
     async listProjects(userId) {
-      return projects.filter((p) => p.userId === userId);
+      return projects.filter(
+        (p) => !p._execJob && p.userId === userId && !p.deletedAt
+      );
     },
-    async createProject(userId, { name, clientId, files }) {
+    async listDeletedProjects(userId) {
+      return projects
+        .filter((p) => !p._execJob && p.userId === userId && p.deletedAt)
+        .map((p) => ({
+          id: p.id,
+          clientId: p.clientId || null,
+          deletedAt: p.deletedAt,
+        }));
+    },
+    async createProject(userId, { name, clientId, files, updatedAt }) {
+      let existing = clientId
+        ? projects.find(
+            (p) => !p._execJob && p.userId === userId && p.clientId === clientId
+          )
+        : null;
+
+      if (existing) {
+        const clientTime = updatedAt ? new Date(updatedAt).getTime() : null;
+        if (existing.deletedAt) {
+          if (
+            clientTime !== null &&
+            clientTime > new Date(existing.deletedAt).getTime()
+          ) {
+            existing.deletedAt = null;
+          } else {
+            return existing;
+          }
+        } else if (
+          clientTime !== null &&
+          clientTime <= new Date(existing.updatedAt).getTime()
+        ) {
+          return existing;
+        }
+
+        if (name) existing.name = name;
+        if (files && files.length > 0) existing.files = files;
+        existing.updatedAt = (updatedAt || new Date()).toISOString();
+        return existing;
+      }
+
       const project = {
         id: String(seq++),
         userId,
         clientId: clientId || null,
         name,
-        updatedAt: new Date().toISOString(),
+        updatedAt: (updatedAt || new Date()).toISOString(),
+        deletedAt: null,
         files: files || [],
       };
       projects.push(project);
       return project;
     },
-    async upsertProjectFiles(userId, projectId, files, name) {
+    async upsertProjectFiles(userId, projectId, files, name, updatedAt) {
       const project = projects.find(
-        (p) => p.id === projectId && p.userId === userId
+        (p) =>
+          !p._execJob &&
+          p.userId === userId &&
+          !p.deletedAt &&
+          (p.id === projectId || p.clientId === projectId)
       );
       if (!project) return null;
+      if (
+        updatedAt &&
+        new Date(updatedAt).getTime() <= new Date(project.updatedAt).getTime()
+      ) {
+        return project;
+      }
       if (name) project.name = name;
       project.files = files;
-      project.updatedAt = new Date().toISOString();
+      project.updatedAt = (updatedAt || new Date()).toISOString();
       return project;
     },
-    async deleteProject(userId, projectId) {
-      const idx = projects.findIndex(
-        (p) => p.id === projectId && p.userId === userId
+    async deleteProject(userId, projectId, deletedAt) {
+      const project = projects.find(
+        (p) =>
+          !p._execJob &&
+          p.userId === userId &&
+          (p.id === projectId || p.clientId === projectId)
       );
-      if (idx === -1) return false;
-      projects.splice(idx, 1);
+      if (!project) return false;
+      if (project.deletedAt) return true;
+      if (
+        deletedAt &&
+        new Date(deletedAt).getTime() < new Date(project.updatedAt).getTime()
+      ) {
+        return false;
+      }
+      const effective = (deletedAt || new Date()).toISOString();
+      project.deletedAt = effective;
+      project.updatedAt = effective;
+      project.files = [];
       return true;
     },
     async recordRecallSubmission(userId, { topicId, passed, total, hintsUsed }) {
@@ -260,6 +325,52 @@ test('auth, onboarding, project sync, ownership & file validation', async () => 
   assert.ok(Array.isArray(analyzeRes.body.concepts));
   assert.ok(Array.isArray(analyzeRes.body.questions));
 
+  // AI Generate Recall Challenge from project code
+  const genRes = await request(app)
+    .post('/ai/generate-challenge')
+    .set('Authorization', `Bearer ${tokenA}`)
+    .send({
+      name: 'My Navbar',
+      html: '<nav><button>Menu</button></nav>',
+      css: '.nav { display: flex; } @media (max-width: 600px) {}',
+      js: 'document.querySelector("button").addEventListener("click", () => {});',
+    });
+  assert.equal(genRes.status, 200);
+  assert.equal(genRes.body.title, 'My Navbar');
+  assert.ok(Array.isArray(genRes.body.requirements));
+  assert.ok(genRes.body.requirements.length > 0);
+  assert.ok(Array.isArray(genRes.body.checks));
+  assert.ok(genRes.body.checks.some((c) => c.id === 'has-nav'));
+  assert.ok(genRes.body.checks.every((c) => typeof c.jsAssertion === 'string'));
+
+  // AI Explain Code (sectioned) & Follow-up
+  const explainRes = await request(app)
+    .post('/ai/explain')
+    .set('Authorization', `Bearer ${tokenA}`)
+    .send({
+      language: 'javascript',
+      startLine: 26,
+      code: 'const x = 1;\nconsole.log(x);',
+    });
+  assert.equal(explainRes.status, 200);
+  assert.ok(explainRes.body.summary);
+  assert.equal(explainRes.body.lines.length, 2);
+  assert.equal(explainRes.body.lines[0].lineNumber, 26);
+  assert.equal(explainRes.body.lines[1].lineNumber, 27);
+
+  const followRes = await request(app)
+    .post('/ai/followup')
+    .set('Authorization', `Bearer ${tokenA}`)
+    .send({
+      language: 'javascript',
+      code: 'const x = 1;\nconsole.log(x);',
+      lineNumber: 27,
+      lineCode: 'console.log(x);',
+      question: 'What does this line print?',
+    });
+  assert.equal(followRes.status, 200);
+  assert.ok(followRes.body.answer);
+
   // Execution job + ownership check
   const execRes = await request(app)
     .post('/execution/run')
@@ -291,4 +402,115 @@ test('isolated Node/Express/MongoDB worker executes safely and strips env', asyn
   assert.equal(parsed.out.body.msg, 'hi');
   assert.equal(parsed.out.body.hasSecret, false);
   assert.equal(parsed.usersCount, 1);
+});
+
+test('project sync prevents older copies from overwriting newer edits and syncs deletions', async () => {
+  const app = createApp({ store: createMemoryStore() });
+  const reg = await request(app).post('/auth/register').send({
+    email: 'sync@example.com',
+    password: 'password123',
+    name: 'SyncUser',
+  });
+  const token = reg.body.token;
+
+  const t1 = '2026-12-29T10:00:00.000Z';
+  const t2 = '2026-12-29T12:00:00.000Z';
+  const t3 = '2026-12-29T14:00:00.000Z';
+
+  // Initial create at t2
+  const created = await request(app)
+    .post('/projects')
+    .set('Authorization', `Bearer ${token}`)
+    .send({
+      name: 'Server Newer',
+      clientId: 'proj-sync-1',
+      updatedAt: t2,
+      files: [{ path: 'index.html', content: '<h1>v2</h1>' }],
+    });
+  assert.equal(created.status, 201);
+
+  // Older local copy at t1 must NOT overwrite t2
+  const stalePost = await request(app)
+    .post('/projects')
+    .set('Authorization', `Bearer ${token}`)
+    .send({
+      name: 'Stale Local',
+      clientId: 'proj-sync-1',
+      updatedAt: t1,
+      files: [{ path: 'index.html', content: '<h1>v1</h1>' }],
+    });
+  assert.equal(stalePost.status, 201);
+  assert.equal(stalePost.body.project.name, 'Server Newer');
+  assert.equal(stalePost.body.project.files[0].content, '<h1>v2</h1>');
+
+  // Older PUT at t1 must NOT overwrite t2
+  const stalePut = await request(app)
+    .put('/projects/proj-sync-1/files')
+    .set('Authorization', `Bearer ${token}`)
+    .send({
+      name: 'Stale PUT',
+      updatedAt: t1,
+      files: [{ path: 'index.html', content: '<h1>v1</h1>' }],
+    });
+  assert.equal(stalePut.status, 200);
+  assert.equal(stalePut.body.project.name, 'Server Newer');
+
+  // Delete by clientId at t3
+  const del = await request(app)
+    .delete('/projects/proj-sync-1')
+    .set('Authorization', `Bearer ${token}`)
+    .send({ deletedAt: t3 });
+  assert.equal(del.status, 200);
+
+  // GET /projects excludes deleted project and lists it in deletedProjects
+  const list = await request(app)
+    .get('/projects')
+    .set('Authorization', `Bearer ${token}`);
+  assert.equal(list.status, 200);
+  assert.equal(list.body.projects.length, 0);
+  assert.equal(list.body.deletedProjects.length, 1);
+  assert.equal(list.body.deletedProjects[0].clientId, 'proj-sync-1');
+
+  // Older copy at t2 cannot resurrect deleted project
+  await request(app)
+    .post('/projects')
+    .set('Authorization', `Bearer ${token}`)
+    .send({
+      name: 'Zombie',
+      clientId: 'proj-sync-1',
+      updatedAt: t2,
+      files: [{ path: 'index.html', content: '<h1>zombie</h1>' }],
+    });
+  const listAfter = await request(app)
+    .get('/projects')
+    .set('Authorization', `Bearer ${token}`);
+  assert.equal(listAfter.body.projects.length, 0);
+});
+
+test('isolated worker executes Express and MongoDB recall challenge solutions with expected stdout', async () => {
+  const expressOut = await runIsolatedJob({
+    language: 'express',
+    code: `
+      const app = express();
+      app.get('/api/items', (_req, res) => {
+        res.json({ items: ['dart', 'node'] });
+      });
+      const res = await app.simulate('GET', '/api/items');
+      console.log(JSON.stringify(res));
+    `,
+  });
+  assert.equal(expressOut.exitCode, 0);
+  assert.match(expressOut.stdout, /"status"\s*:\s*200/);
+  assert.match(expressOut.stdout, /"items"\s*:\s*\[.*"dart"/);
+
+  const mongoOut = await runIsolatedJob({
+    language: 'mongodb',
+    code: `
+      await db.collection('cards').insertOne({ topic: 'Recall', intervalDays: 1 });
+      const docs = await db.collection('cards').find({ topic: 'Recall' });
+      console.log(JSON.stringify(docs));
+    `,
+  });
+  assert.equal(mongoOut.exitCode, 0);
+  assert.match(mongoOut.stdout, /"topic"\s*:\s*"Recall"/);
 });

@@ -161,8 +161,8 @@ class HelloCard extends StatelessWidget {
                 final d = _diagnostics[index];
                 final color = switch (d.severity) {
                   'error' => AppColors.error,
-                  'warning' => Colors.amberAccent,
-                  _ => AppColors.success,
+                  'warning' => const Color(0xFFB45309),
+                  _ => const Color(0xFF15803D),
                 };
                 return Padding(
                   padding: const EdgeInsets.only(bottom: 4),

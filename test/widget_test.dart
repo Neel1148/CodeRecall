@@ -11,6 +11,7 @@ import 'package:coderecall/shared/models/project.dart';
 
 class _InMemoryProjectRepository implements ProjectRepository {
   final Map<String, Project> _store = {};
+  final Map<String, DateTime> _deletions = {};
 
   @override
   Directory? get rootDirectoryOverride => null;
@@ -26,6 +27,17 @@ class _InMemoryProjectRepository implements ProjectRepository {
 
   @override
   Future<void> delete(String id) async => _store.remove(id);
+
+  @override
+  Future<Map<String, DateTime>> loadDeletedTombstones() async =>
+      Map.of(_deletions);
+
+  @override
+  Future<void> recordDeletion(String id, DateTime deletedAt) async =>
+      _deletions[id] = deletedAt;
+
+  @override
+  Future<void> clearDeletion(String id) async => _deletions.remove(id);
 }
 
 class _InMemorySessionStorage implements SessionStorage {
@@ -68,10 +80,11 @@ void main() {
 
     // Home dashboard elements
     expect(find.text('CodeRecall'), findsOneWidget);
-    expect(find.text('TRACK PROGRESS'), findsOneWidget);
+    expect(find.text('Popular courses'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('Responsive Navigation Bar'),
       200,
+      scrollable: find.byType(Scrollable).first,
     );
     expect(find.text('Responsive Navigation Bar'), findsOneWidget);
 

@@ -6,9 +6,13 @@ import { createExecutionRouter } from './routes/execution.js';
 import { createLearningRouter } from './routes/learning.js';
 import { createProgressRouter } from './routes/progress.js';
 import { createProjectsRouter } from './routes/projects.js';
+import { env } from './config/env.js';
+import { mariadbStore } from './store/mariadbStore.js';
 import { mongoStore } from './store/mongoStore.js';
 
-export function createApp({ store = mongoStore } = {}) {
+export function createApp({
+  store = env.dbClient === 'mongodb' ? mongoStore : mariadbStore,
+} = {}) {
   const app = express();
   app.use(cors());
   app.use(express.json({ limit: '1mb' }));

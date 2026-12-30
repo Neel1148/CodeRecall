@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import '../../../core/router/app_router.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../shared/models/project.dart';
@@ -212,6 +214,22 @@ class _PlaygroundScreenState extends ConsumerState<PlaygroundScreen> {
           ),
         ),
         actions: [
+          IconButton(
+            tooltip: 'Turn into Recall Challenge',
+            onPressed: () async {
+              _autosaveTimer?.cancel();
+              await ref.read(projectsProvider.notifier).saveProject(project);
+              if (!context.mounted) return;
+              context.push(
+                '${AppRoutes.createChallenge}?projectId=${project.id}',
+              );
+            },
+            icon: const Icon(
+              Icons.quiz_outlined,
+              color: AppColors.secondary,
+              size: 20,
+            ),
+          ),
           IconButton(
             tooltip: 'AI Mentor',
             onPressed: () => showAiMentorSheet(

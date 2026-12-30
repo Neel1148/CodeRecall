@@ -20,6 +20,10 @@ const projectSchema = new mongoose.Schema(
       maxlength: 120,
       default: 'Untitled Project',
     },
+    deletedAt: {
+      type: Date,
+      default: null,
+    },
   },
   { timestamps: true }
 );

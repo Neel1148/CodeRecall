@@ -22,8 +22,10 @@ class MemoryCard {
   final DateTime nextReviewAt;
   final double lastScore;
 
-  bool get isWeakOrDue =>
-      lastScore < 0.8 || DateTime.now().isAfter(nextReviewAt);
+  bool get isWeakOrDue => isWeakOrDueAt(DateTime.now());
+
+  bool isWeakOrDueAt(DateTime now) =>
+      lastScore < 0.8 || now.isAfter(nextReviewAt);
 
   Map<String, dynamic> toJson() => {
     'topicId': topicId,
@@ -84,7 +86,28 @@ class ReviewHistoryEntry {
   }
 }
 
+class TopicAccuracy {
+  const TopicAccuracy({
+    required this.topicId,
+    required this.title,
+    required this.passed,
+    required this.total,
+    required this.attempts,
+  });
+
+  final String topicId;
+  final String title;
+  final int passed;
+  final int total;
+  final int attempts;
+
+  int get accuracyPercent =>
+      total > 0 ? ((passed / total) * 100).round() : 0;
+}
+
 class UserProgress {
+  static const int maxHistoryEntries = 500;
+
   const UserProgress({
     this.completedLessonIds = const [],
     this.totalSubmissions = 0,
@@ -92,7 +115,8 @@ class UserProgress {
     this.totalChecksAttempted = 0,
     this.independentCompletions = 0,
     this.totalHintsUsed = 0,
-    this.streakDays = 1,
+    this.streakDays = 0,
+    this.lastActiveDate,
     this.dailyMinutes = 0,
     this.memoryCards = const [],
     this.history = const [],
@@ -105,6 +129,7 @@ class UserProgress {
   final int independentCompletions;
   final int totalHintsUsed;
   final int streakDays;
+  final DateTime? lastActiveDate;
   final int dailyMinutes;
   final List<MemoryCard> memoryCards;
   final List<ReviewHistoryEntry> history;
@@ -138,8 +163,90 @@ class UserProgress {
     return done / total;
   }
 
-  List<MemoryCard> get dueOrWeakCards =>
-      memoryCards.where((c) => c.isWeakOrDue).toList();
+  List<MemoryCard> get dueOrWeakCards => dueOrWeakCardsAt(DateTime.now());
+
+  /// Returns due and weak cards ordered by earliest [nextReviewAt], then lowest [lastScore].
+  List<MemoryCard> dueOrWeakCardsAt(DateTime now) {
+    final due = memoryCards.where((c) => c.isWeakOrDueAt(now)).toList();
+    due.sort((a, b) {
+      final byDate = a.nextReviewAt.compareTo(b.nextReviewAt);
+      if (byDate != 0) return byDate;
+      return a.lastScore.compareTo(b.lastScore);
+    });
+    return due;
+  }
+
+  /// Returns review counts keyed by local calendar day for the last [days] days.
+  Map<DateTime, int> activityByLocalDay(DateTime now, {int days = 84}) {
+    final today = DateTime(now.year, now.month, now.day);
+    final cutoff = today.subtract(Duration(days: days - 1));
+    final counts = <DateTime, int>{};
+    for (final entry in history) {
+      final local = entry.timestamp.toLocal();
+      final day = DateTime(local.year, local.month, local.day);
+      if (day.isBefore(cutoff) || day.isAfter(today)) continue;
+      counts[day] = (counts[day] ?? 0) + 1;
+    }
+    return counts;
+  }
+
+  /// Aggregates accuracy across all recorded history grouped by topic.
+  List<TopicAccuracy> accuracyByTopic() {
+    final byTopic =
+        <String, ({String title, int passed, int total, int attempts})>{};
+
+    for (final entry in history) {
+      final prev = byTopic[entry.topicId];
+      if (prev == null) {
+        byTopic[entry.topicId] = (
+          title: entry.title.isNotEmpty ? entry.title : entry.topicId,
+          passed: entry.passed,
+          total: entry.total,
+          attempts: 1,
+        );
+      } else {
+        byTopic[entry.topicId] = (
+          title: prev.title,
+          passed: prev.passed + entry.passed,
+          total: prev.total + entry.total,
+          attempts: prev.attempts + 1,
+        );
+      }
+    }
+
+    // Include legacy memory cards that predate history entries.
+    for (final card in memoryCards) {
+      if (!byTopic.containsKey(card.topicId)) {
+        byTopic[card.topicId] = (
+          title: card.title,
+          passed: (card.lastScore * 100).round(),
+          total: 100,
+          attempts: 1,
+        );
+      }
+    }
+
+    final list = byTopic.entries
+        .map(
+          (e) => TopicAccuracy(
+            topicId: e.key,
+            title: e.value.title,
+            passed: e.value.passed,
+            total: e.value.total,
+            attempts: e.value.attempts,
+          ),
+        )
+        .toList();
+    list.sort((a, b) => b.accuracyPercent.compareTo(a.accuracyPercent));
+    return list;
+  }
+
+  /// Returns up to [limit] topics with the lowest accuracy.
+  List<TopicAccuracy> weakestConcepts({int limit = 5}) {
+    final topics = accuracyByTopic()
+      ..sort((a, b) => a.accuracyPercent.compareTo(b.accuracyPercent));
+    return topics.take(limit).toList();
+  }
 
   UserProgress copyWith({
     List<String>? completedLessonIds,
@@ -149,6 +256,7 @@ class UserProgress {
     int? independentCompletions,
     int? totalHintsUsed,
     int? streakDays,
+    DateTime? lastActiveDate,
     int? dailyMinutes,
     List<MemoryCard>? memoryCards,
     List<ReviewHistoryEntry>? history,
@@ -162,9 +270,62 @@ class UserProgress {
           independentCompletions ?? this.independentCompletions,
       totalHintsUsed: totalHintsUsed ?? this.totalHintsUsed,
       streakDays: streakDays ?? this.streakDays,
+      lastActiveDate: lastActiveDate ?? this.lastActiveDate,
       dailyMinutes: dailyMinutes ?? this.dailyMinutes,
       memoryCards: memoryCards ?? this.memoryCards,
       history: history ?? this.history,
+    );
+  }
+
+  /// Resets [dailyMinutes] on a new local day and [streakDays] after a missed day.
+  UserProgress normalizeForDate(DateTime now) {
+    final last = lastActiveDate;
+    if (last == null) return this;
+    final diff = _localDayDifference(last, now);
+    if (diff <= 0) return this;
+    return copyWith(
+      streakDays: diff > 1 ? 0 : streakDays,
+      dailyMinutes: 0,
+    );
+  }
+
+  /// Updates [streakDays], [dailyMinutes], and [lastActiveDate] for activity at [now].
+  UserProgress recordActivityAt(DateTime now, {int activeMinutes = 0}) {
+    final last = lastActiveDate;
+    final minutesToAdd = activeMinutes > 0 ? activeMinutes : 0;
+    if (last == null) {
+      return copyWith(
+        streakDays: 1,
+        dailyMinutes: dailyMinutes + minutesToAdd,
+        lastActiveDate: now,
+      );
+    }
+    final diff = _localDayDifference(last, now);
+    if (diff == 0) {
+      return copyWith(
+        streakDays: streakDays > 0 ? streakDays : 1,
+        dailyMinutes: dailyMinutes + minutesToAdd,
+        lastActiveDate: now,
+      );
+    }
+    if (diff == 1) {
+      return copyWith(
+        streakDays: streakDays + 1,
+        dailyMinutes: minutesToAdd,
+        lastActiveDate: now,
+      );
+    }
+    if (diff > 1) {
+      return copyWith(
+        streakDays: 1,
+        dailyMinutes: minutesToAdd,
+        lastActiveDate: now,
+      );
+    }
+    // Clock moved backwards: preserve existing streak without moving lastActiveDate back.
+    return copyWith(
+      streakDays: streakDays > 0 ? streakDays : 1,
+      dailyMinutes: dailyMinutes + minutesToAdd,
     );
   }
 
@@ -176,12 +337,14 @@ class UserProgress {
     'independentCompletions': independentCompletions,
     'totalHintsUsed': totalHintsUsed,
     'streakDays': streakDays,
+    'lastActiveDate': lastActiveDate?.toIso8601String(),
     'dailyMinutes': dailyMinutes,
     'memoryCards': memoryCards.map((c) => c.toJson()).toList(),
     'history': history.map((h) => h.toJson()).toList(),
   };
 
   factory UserProgress.fromJson(Map<String, dynamic> json) {
+    final rawLastActive = json['lastActiveDate'] as String?;
     return UserProgress(
       completedLessonIds: (json['completedLessonIds'] as List<dynamic>?)
               ?.map((e) => e.toString())
@@ -192,7 +355,10 @@ class UserProgress {
       totalChecksAttempted: (json['totalChecksAttempted'] as int?) ?? 0,
       independentCompletions: (json['independentCompletions'] as int?) ?? 0,
       totalHintsUsed: (json['totalHintsUsed'] as int?) ?? 0,
-      streakDays: (json['streakDays'] as int?) ?? 1,
+      streakDays: (json['streakDays'] as int?) ?? 0,
+      lastActiveDate: rawLastActive != null
+          ? DateTime.tryParse(rawLastActive)
+          : null,
       dailyMinutes: (json['dailyMinutes'] as int?) ?? 0,
       memoryCards: (json['memoryCards'] as List<dynamic>?)
               ?.map((e) => MemoryCard.fromJson(e as Map<String, dynamic>))
@@ -240,6 +406,17 @@ class FileProgressStorage implements ProgressStorage {
   }
 }
 
+DateTime _localDayAsUtc(DateTime dt) {
+  final local = dt.toLocal();
+  return DateTime.utc(local.year, local.month, local.day);
+}
+
+int _localDayDifference(DateTime from, DateTime to) {
+  return _localDayAsUtc(to).difference(_localDayAsUtc(from)).inDays;
+}
+
+final clockProvider = Provider<DateTime Function()>((ref) => DateTime.now);
+
 final progressStorageProvider = Provider<ProgressStorage>((ref) {
   return const FileProgressStorage();
 });
@@ -250,18 +427,54 @@ final progressProvider =
     );
 
 class ProgressNotifier extends AsyncNotifier<UserProgress> {
+  int _pendingActiveSeconds = 0;
+  DateTime? _pendingActiveDate;
+
   @override
   Future<UserProgress> build() async {
-    return ref.read(progressStorageProvider).load();
+    _pendingActiveSeconds = 0;
+    _pendingActiveDate = null;
+    final loaded = await ref.read(progressStorageProvider).load();
+    final now = ref.read(clockProvider)();
+    final normalized = loaded.normalizeForDate(now);
+    if (normalized.streakDays != loaded.streakDays ||
+        normalized.dailyMinutes != loaded.dailyMinutes) {
+      await ref.read(progressStorageProvider).save(normalized);
+    }
+    return normalized;
+  }
+
+  /// Accumulates active foreground time and adds whole minutes to [UserProgress.dailyMinutes].
+  Future<void> recordActiveTime(Duration elapsed) async {
+    if (elapsed <= Duration.zero || !ref.mounted) return;
+    final now = ref.read(clockProvider)();
+    if (_pendingActiveDate != null &&
+        _localDayDifference(_pendingActiveDate!, now) > 0) {
+      _pendingActiveSeconds = 0;
+    }
+    _pendingActiveDate = now;
+    _pendingActiveSeconds += elapsed.inSeconds;
+
+    final wholeMinutes = _pendingActiveSeconds ~/ 60;
+    _pendingActiveSeconds %= 60;
+    if (wholeMinutes <= 0) return;
+
+    final current = (state.value ?? const UserProgress()).normalizeForDate(now);
+    final next = current.recordActivityAt(now, activeMinutes: wholeMinutes);
+    if (!ref.mounted) return;
+    state = AsyncData(next);
+    await ref.read(progressStorageProvider).save(next);
   }
 
   Future<void> completeLesson(String lessonId) async {
     final current = state.value ?? const UserProgress();
     if (current.completedLessonIds.contains(lessonId)) return;
-    final next = current.copyWith(
-      completedLessonIds: [...current.completedLessonIds, lessonId],
-      dailyMinutes: current.dailyMinutes + 5,
-    );
+    final now = ref.read(clockProvider)();
+    final next = current
+        .copyWith(
+          completedLessonIds: [...current.completedLessonIds, lessonId],
+        )
+        .recordActivityAt(now);
     state = AsyncData(next);
     await ref.read(progressStorageProvider).save(next);
   }
@@ -274,6 +487,7 @@ class ProgressNotifier extends AsyncNotifier<UserProgress> {
     int hintsUsed = 0,
   }) async {
     final current = state.value ?? const UserProgress();
+    final now = ref.read(clockProvider)();
     final score = total > 0 ? passed / total : 0.0;
     final isIndependent = score >= 0.8 && hintsUsed == 0;
 
@@ -290,7 +504,7 @@ class ProgressNotifier extends AsyncNotifier<UserProgress> {
       title: title,
       intervalDays: nextInterval,
       easeFactor: nextEase,
-      nextReviewAt: DateTime.now().add(Duration(days: nextInterval)),
+      nextReviewAt: now.add(Duration(days: nextInterval)),
       lastScore: score,
     );
     if (idx >= 0) {
@@ -305,22 +519,23 @@ class ProgressNotifier extends AsyncNotifier<UserProgress> {
         title: title,
         passed: passed,
         total: total,
-        timestamp: DateTime.now(),
+        timestamp: now,
       ),
       ...current.history,
-    ].take(20).toList();
+    ].take(UserProgress.maxHistoryEntries).toList();
 
-    final next = current.copyWith(
-      totalSubmissions: current.totalSubmissions + 1,
-      totalChecksPassed: current.totalChecksPassed + passed,
-      totalChecksAttempted: current.totalChecksAttempted + total,
-      independentCompletions:
-          current.independentCompletions + (isIndependent ? 1 : 0),
-      totalHintsUsed: current.totalHintsUsed + hintsUsed,
-      dailyMinutes: current.dailyMinutes + 5,
-      memoryCards: cards,
-      history: nextHistory,
-    );
+    final next = current
+        .copyWith(
+          totalSubmissions: current.totalSubmissions + 1,
+          totalChecksPassed: current.totalChecksPassed + passed,
+          totalChecksAttempted: current.totalChecksAttempted + total,
+          independentCompletions:
+              current.independentCompletions + (isIndependent ? 1 : 0),
+          totalHintsUsed: current.totalHintsUsed + hintsUsed,
+          memoryCards: cards,
+          history: nextHistory,
+        )
+        .recordActivityAt(now);
 
     state = AsyncData(next);
     await ref.read(progressStorageProvider).save(next);

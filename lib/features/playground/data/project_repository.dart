@@ -62,6 +62,56 @@ class ProjectRepository {
     await file.writeAsString(jsonEncode(project.toJson()));
   }
 
+  Future<File> _deletionsFile() async {
+    final base =
+        rootDirectoryOverride ?? await getApplicationDocumentsDirectory();
+    if (!await base.exists()) {
+      await base.create(recursive: true);
+    }
+    return File('${base.path}${Platform.pathSeparator}deleted_projects.json');
+  }
+
+  Future<Map<String, DateTime>> loadDeletedTombstones() async {
+    try {
+      final file = await _deletionsFile();
+      if (!await file.exists()) return {};
+      final raw = await file.readAsString();
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      final result = <String, DateTime>{};
+      for (final entry in decoded.entries) {
+        final parsed = DateTime.tryParse(entry.value.toString());
+        if (parsed != null) {
+          result[entry.key] = parsed;
+        }
+      }
+      return result;
+    } catch (_) {
+      return {};
+    }
+  }
+
+  Future<void> recordDeletion(String id, DateTime deletedAt) async {
+    final tombstones = await loadDeletedTombstones();
+    tombstones[id] = deletedAt;
+    await _saveTombstones(tombstones);
+  }
+
+  Future<void> clearDeletion(String id) async {
+    final tombstones = await loadDeletedTombstones();
+    if (tombstones.remove(id) != null) {
+      await _saveTombstones(tombstones);
+    }
+  }
+
+  Future<void> _saveTombstones(Map<String, DateTime> tombstones) async {
+    final file = await _deletionsFile();
+    final encoded = {
+      for (final entry in tombstones.entries)
+        entry.key: entry.value.toUtc().toIso8601String(),
+    };
+    await file.writeAsString(jsonEncode(encoded));
+  }
+
   Future<void> delete(String id) async {
     final dir = await _projectsDir();
     final file = File(

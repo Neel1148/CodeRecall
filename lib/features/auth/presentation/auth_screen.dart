@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -28,6 +29,14 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
     super.initState();
     final auth = ref.read(authProvider).value;
     _urlController.text = auth?.baseUrl ?? 'http://10.0.2.2:4000';
+    _autoRefreshTunnel();
+  }
+
+  Future<void> _autoRefreshTunnel() async {
+    final discovered = await ref.read(authProvider.notifier).refreshTunnelUrl();
+    if (discovered != null && mounted) {
+      setState(() => _urlController.text = discovered);
+    }
   }
 
   @override
@@ -63,6 +72,16 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
         );
       }
       if (mounted) context.pop();
+    } on SocketException catch (e) {
+      if (mounted) {
+        final url = _urlController.text.trim();
+        final isEmulatorHost = url.contains('10.0.2.2');
+        setState(() {
+          _error = isEmulatorHost
+              ? 'Timed out connecting to 10.0.2.2:4000 (emulator-only address). On a physical phone, enter your PC LAN IP (e.g. http://192.168.x.x:4000) or use "adb reverse tcp:4000 tcp:4000" with http://localhost:4000, and ensure the backend is running.'
+              : 'Cannot reach $url (${e.message}). Check that the backend is running and your phone is on the same Wi-Fi (or using adb reverse).';
+        });
+      }
     } catch (e) {
       if (mounted) {
         setState(() => _error = e.toString());
@@ -106,9 +125,32 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                   controller: _urlController,
                   decoration: const InputDecoration(
                     labelText: 'Backend URL',
-                    helperText: 'Emulator: http://10.0.2.2:4000 | Phone: LAN IP',
+                    helperText:
+                        'Emulator: 10.0.2.2:4000 | USB adb: localhost:4000 | Wi-Fi: LAN IP',
                     helperStyle: TextStyle(color: AppColors.muted),
                   ),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    ActionChip(
+                      label: const Text('Emulator'),
+                      onPressed: () => setState(
+                        () => _urlController.text = 'http://10.0.2.2:4000',
+                      ),
+                    ),
+                    ActionChip(
+                      label: const Text('USB (localhost)'),
+                      onPressed: () => setState(
+                        () => _urlController.text = 'http://localhost:4000',
+                      ),
+                    ),
+                    ActionChip(
+                      label: const Text('Auto-detect Pinggy'),
+                      onPressed: _autoRefreshTunnel,
+                    ),
+                  ],
                 ),
                 if (_error != null) ...[
                   const SizedBox(height: 12),

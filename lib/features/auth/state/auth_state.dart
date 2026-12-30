@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 import '../../../core/network/api_client.dart';
+import '../../../core/network/tunnel_discovery.dart';
 
 class OnboardingProfile {
   const OnboardingProfile({
@@ -196,6 +198,10 @@ final sessionStorageProvider = Provider<SessionStorage>((ref) {
 
 final apiClientProvider = Provider<ApiClient>((ref) => const ApiClient());
 
+final tunnelDiscoveryProvider = Provider<TunnelDiscovery>(
+  (ref) => const TunnelDiscovery(),
+);
+
 final authProvider = AsyncNotifierProvider<AuthNotifier, AuthState>(
   AuthNotifier.new,
 );
@@ -203,7 +209,20 @@ final authProvider = AsyncNotifierProvider<AuthNotifier, AuthState>(
 class AuthNotifier extends AsyncNotifier<AuthState> {
   @override
   Future<AuthState> build() async {
-    return ref.read(sessionStorageProvider).load();
+    final loaded = await ref.read(sessionStorageProvider).load();
+    unawaited(refreshTunnelUrl());
+    return loaded;
+  }
+
+  /// Fetches the latest Pinggy URL in the background and updates [AuthState.baseUrl].
+  Future<String?> refreshTunnelUrl() async {
+    final discovered = await ref.read(tunnelDiscoveryProvider).fetchLatestUrl();
+    if (discovered == null || !ref.mounted) return null;
+    final current = state.value;
+    if (current != null && current.baseUrl != discovered) {
+      await setBaseUrl(discovered);
+    }
+    return discovered;
   }
 
   Future<void> setBaseUrl(String url) async {

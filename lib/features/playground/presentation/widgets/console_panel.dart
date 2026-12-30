@@ -115,8 +115,8 @@ class ConsolePanel extends StatelessWidget {
                         final entry = entries[index];
                         final color = switch (entry.level) {
                           'error' => AppColors.error,
-                          'warn' => Colors.amberAccent,
-                          'info' => AppColors.secondary,
+                          'warn' => const Color(0xFFB45309),
+                          'info' => AppColors.accent,
                           _ => AppColors.text,
                         };
                         return Row(

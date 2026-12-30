@@ -2,13 +2,28 @@ import express from 'express';
 import { requireAuth } from '../middleware/auth.js';
 import { validateProjectFiles } from '../utils/validation.js';
 
+function parseOptionalDate(raw) {
+  if (raw === undefined || raw === null || raw === '') {
+    return { ok: true, date: null };
+  }
+  const parsed = new Date(raw);
+  if (Number.isNaN(parsed.getTime())) {
+    return { ok: false, error: 'Invalid timestamp' };
+  }
+  return { ok: true, date: parsed };
+}
+
 export function createProjectsRouter(store) {
   const router = express.Router();
   router.use(requireAuth);
 
   router.get('/', async (req, res) => {
     const projects = await store.listProjects(req.user.id);
-    return res.json({ projects });
+    const deletedProjects =
+      typeof store.listDeletedProjects === 'function'
+        ? await store.listDeletedProjects(req.user.id)
+        : [];
+    return res.json({ projects, deletedProjects });
   });
 
   router.post('/', async (req, res) => {
@@ -21,10 +36,16 @@ export function createProjectsRouter(store) {
       return res.status(400).json({ error: check.error });
     }
 
+    const tsCheck = parseOptionalDate(req.body?.updatedAt);
+    if (!tsCheck.ok) {
+      return res.status(400).json({ error: 'Invalid updatedAt timestamp' });
+    }
+
     const project = await store.createProject(req.user.id, {
       name: name || 'Untitled Project',
       clientId,
       files: check.files,
+      updatedAt: tsCheck.date,
     });
     return res.status(201).json({ project });
   });
@@ -33,6 +54,11 @@ export function createProjectsRouter(store) {
     const check = validateProjectFiles(req.body?.files);
     if (!check.ok) {
       return res.status(400).json({ error: check.error });
+    }
+
+    const tsCheck = parseOptionalDate(req.body?.updatedAt);
+    if (!tsCheck.ok) {
+      return res.status(400).json({ error: 'Invalid updatedAt timestamp' });
     }
 
     const name =
@@ -44,7 +70,8 @@ export function createProjectsRouter(store) {
       req.user.id,
       req.params.id,
       check.files,
-      name
+      name,
+      tsCheck.date
     );
 
     if (!updated) {
@@ -54,7 +81,18 @@ export function createProjectsRouter(store) {
   });
 
   router.delete('/:id', async (req, res) => {
-    const deleted = await store.deleteProject(req.user.id, req.params.id);
+    const tsCheck = parseOptionalDate(
+      req.body?.deletedAt ?? req.query?.deletedAt
+    );
+    if (!tsCheck.ok) {
+      return res.status(400).json({ error: 'Invalid deletedAt timestamp' });
+    }
+
+    const deleted = await store.deleteProject(
+      req.user.id,
+      req.params.id,
+      tsCheck.date
+    );
     if (!deleted) {
       return res.status(404).json({ error: 'Project not found' });
     }

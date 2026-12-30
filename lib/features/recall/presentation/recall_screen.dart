@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -7,9 +8,12 @@ import '../../../core/theme/app_theme.dart';
 import '../../../shared/models/challenge.dart';
 import '../../../shared/widgets/app_card.dart';
 import '../../ai_mentor/presentation/ai_mentor_sheet.dart';
+import '../../auth/state/auth_state.dart';
 import '../../playground/presentation/widgets/code_mirror_editor.dart';
 import '../data/challenge_catalog.dart';
+import '../data/recall_check_evaluator.dart';
 import '../state/recall_state.dart';
+import '../../progress/state/active_time_tracker.dart';
 import '../../progress/state/progress_state.dart';
 import 'widgets/recall_check_runner.dart';
 
@@ -39,10 +43,155 @@ class _RecallScreenState extends ConsumerState<RecallScreen> {
   bool _requirementsExpanded = true;
   bool _submitting = false;
   int _hintsUsed = 0;
+  late String _selectedChallengeId;
+  RecallLevel _selectedLevel = RecallLevel.hard;
+
+  static const int _defaultTimerSeconds = 5 * 60;
+  bool _timerEnabled = false;
+  int _remainingSeconds = _defaultTimerSeconds;
+  Timer? _countdownTimer;
 
   String _userHtml = '';
   String _userCss = '';
   String _userJs = '';
+
+  late final ProgressNotifier _progressNotifier;
+  late final ActiveTimeTracker _activeTracker;
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedChallengeId = ChallengeCatalog.byId(widget.targetId).id;
+    _applyStarterForLevel(_selectedLevel, updateEditor: false);
+    _progressNotifier = ref.read(progressProvider.notifier);
+    _activeTracker = ActiveTimeTracker(
+      now: ref.read(clockProvider),
+      onFlush: (elapsed) => _progressNotifier.recordActiveTime(elapsed),
+    )..start();
+  }
+
+  void _applyStarterForLevel(RecallLevel level, {bool updateEditor = true}) {
+    final challenges = ref.read(allChallengesProvider);
+    final challenge = challenges.firstWhere(
+      (c) => c.id == _selectedChallengeId,
+      orElse: () => ChallengeCatalog.byId(_selectedChallengeId),
+    );
+    final starter = challenge.starterFor(level);
+    _userHtml = starter.html;
+    _userCss = starter.css;
+    _userJs = starter.js;
+    if (challenge.kind != ChallengeKind.web) {
+      _selectedFileIndex = 2;
+    }
+    if (updateEditor) {
+      _editorController.setDocument(
+        _codeForTab(_selectedFileIndex),
+        _files[_selectedFileIndex].lang,
+      );
+    }
+  }
+
+  Future<void> _selectLevel(RecallLevel level) async {
+    if (level == _selectedLevel) return;
+    final challenges = ref.read(allChallengesProvider);
+    final challenge = challenges.firstWhere(
+      (c) => c.id == _selectedChallengeId,
+      orElse: () => ChallengeCatalog.byId(_selectedChallengeId),
+    );
+    final initialTab = challenge.kind == ChallengeKind.web ? 0 : 2;
+    setState(() {
+      _selectedLevel = level;
+      _selectedFileIndex = initialTab;
+      _applyStarterForLevel(level, updateEditor: false);
+    });
+    await _editorController.setDocument(
+      _codeForTab(initialTab),
+      _files[initialTab].lang,
+    );
+  }
+
+  void _toggleTimer() {
+    if (_timerEnabled) {
+      _countdownTimer?.cancel();
+      _countdownTimer = null;
+      setState(() {
+        _timerEnabled = false;
+        _remainingSeconds = _defaultTimerSeconds;
+      });
+      return;
+    }
+
+    setState(() {
+      _timerEnabled = true;
+      _remainingSeconds = _defaultTimerSeconds;
+    });
+    _countdownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      if (_remainingSeconds <= 1) {
+        timer.cancel();
+        _countdownTimer = null;
+        setState(() {
+          _remainingSeconds = 0;
+          _timerEnabled = false;
+        });
+        _submit(ChallengeCatalog.byId(_selectedChallengeId));
+        return;
+      }
+      setState(() => _remainingSeconds -= 1);
+    });
+  }
+
+  String _formatRemaining(int totalSeconds) {
+    final mins = (totalSeconds ~/ 60).toString().padLeft(2, '0');
+    final secs = (totalSeconds % 60).toString().padLeft(2, '0');
+    return '$mins:$secs';
+  }
+
+  @override
+  void didUpdateWidget(covariant RecallScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.targetId != oldWidget.targetId) {
+      final nextId = ChallengeCatalog.byId(widget.targetId).id;
+      if (nextId != _selectedChallengeId) {
+        _selectChallenge(nextId);
+      }
+    }
+  }
+
+  Future<void> _selectChallenge(String challengeId) async {
+    if (challengeId == _selectedChallengeId) return;
+    _activeTracker.flushAndContinue();
+    _countdownTimer?.cancel();
+    _countdownTimer = null;
+    final challenges = ref.read(allChallengesProvider);
+    final nextChallenge = challenges.firstWhere(
+      (c) => c.id == challengeId,
+      orElse: () => ChallengeCatalog.byId(challengeId),
+    );
+    final initialTab = nextChallenge.kind == ChallengeKind.web ? 0 : 2;
+    setState(() {
+      _selectedChallengeId = challengeId;
+      _selectedFileIndex = initialTab;
+      _hintsUsed = 0;
+      _timerEnabled = false;
+      _remainingSeconds = _defaultTimerSeconds;
+      _applyStarterForLevel(_selectedLevel, updateEditor: false);
+    });
+    await _editorController.setDocument(
+      _codeForTab(initialTab),
+      _files[initialTab].lang,
+    );
+  }
+
+  @override
+  void dispose() {
+    _countdownTimer?.cancel();
+    _activeTracker.dispose();
+    super.dispose();
+  }
 
   String _codeForTab(int index) {
     return switch (index) {
@@ -71,14 +220,30 @@ class _RecallScreenState extends ConsumerState<RecallScreen> {
 
   Future<void> _submit(Challenge challenge) async {
     if (_submitting) return;
+    _activeTracker.flushAndContinue();
     setState(() => _submitting = true);
 
-    final results = await _checkRunnerController.evaluate(
-      challenge: challenge,
-      html: _userHtml,
-      css: _userCss,
-      js: _userJs,
-    );
+    final List<CheckResult> results;
+    switch (challenge.kind) {
+      case ChallengeKind.web:
+        results = await _checkRunnerController.evaluate(
+          challenge: challenge,
+          html: _userHtml,
+          css: _userCss,
+          js: _userJs,
+        );
+      case ChallengeKind.flutter:
+        results = RecallCheckEvaluator.evaluateFlutter(challenge, _userJs);
+      case ChallengeKind.backend:
+        final auth = ref.read(authProvider).value;
+        results = await RecallCheckEvaluator.evaluateBackend(
+          challenge: challenge,
+          code: _userJs,
+          api: ref.read(apiClientProvider),
+          baseUrl: auth?.isSignedIn == true ? auth?.baseUrl : null,
+          token: auth?.isSignedIn == true ? auth?.token : null,
+        );
+    }
 
     final submission = RecallSubmission(
       challenge: challenge,
@@ -104,7 +269,11 @@ class _RecallScreenState extends ConsumerState<RecallScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final challenge = ChallengeCatalog.byId(widget.targetId);
+    final allChallenges = ref.watch(allChallengesProvider);
+    final challenge = allChallenges.firstWhere(
+      (c) => c.id == _selectedChallengeId,
+      orElse: () => ChallengeCatalog.byId(_selectedChallengeId),
+    );
 
     return Scaffold(
       appBar: AppBar(
@@ -144,6 +313,103 @@ class _RecallScreenState extends ConsumerState<RecallScreen> {
         children: [
           // Off-layout sandboxed check runner
           RecallCheckRunner(controller: _checkRunnerController),
+
+          // Challenge picker
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+              decoration: BoxDecoration(
+                color: AppColors.card,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: AppColors.border, width: 2),
+              ),
+              child: DropdownButtonHideUnderline(
+                child: DropdownButton<String>(
+                  key: const Key('challenge-picker'),
+                  value: challenge.id,
+                  isExpanded: true,
+                  dropdownColor: AppColors.card,
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.text,
+                  ),
+                  items: allChallenges
+                      .map(
+                        (c) => DropdownMenuItem<String>(
+                          value: c.id,
+                          child: Text(c.title),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: (nextId) {
+                    if (nextId != null) {
+                      _selectChallenge(nextId);
+                    }
+                  },
+                ),
+              ),
+            ),
+          ),
+
+          // Recall level selector + optional timer
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+            child: Row(
+              children: [
+                ...RecallLevel.values.map((level) {
+                  final selected = level == _selectedLevel;
+                  return Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: ChoiceChip(
+                      key: Key('level-${level.name}'),
+                      label: Text(
+                        level.label,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: selected ? AppColors.text : AppColors.muted,
+                        ),
+                      ),
+                      selected: selected,
+                      selectedColor: AppColors.accent.withValues(alpha: 0.25),
+                      backgroundColor: AppColors.card,
+                      side: BorderSide(
+                        color: selected ? AppColors.accent : AppColors.border,
+                      ),
+                      onSelected: (_) => _selectLevel(level),
+                    ),
+                  );
+                }),
+                const Spacer(),
+                ActionChip(
+                  key: const Key('timer-toggle'),
+                  avatar: Icon(
+                    _timerEnabled
+                        ? Icons.timer_rounded
+                        : Icons.timer_off_rounded,
+                    size: 16,
+                    color: _timerEnabled ? AppColors.accent : AppColors.muted,
+                  ),
+                  label: Text(
+                    _timerEnabled
+                        ? _formatRemaining(_remainingSeconds)
+                        : 'Timer: Off',
+                    style: AppTheme.codeStyle(
+                      fontSize: 12,
+                      color: _timerEnabled ? AppColors.text : AppColors.muted,
+                    ),
+                  ),
+                  backgroundColor: AppColors.card,
+                  side: BorderSide(
+                    color: _timerEnabled ? AppColors.accent : AppColors.border,
+                  ),
+                  onPressed: _toggleTimer,
+                ),
+              ],
+            ),
+          ),
 
           // Collapsible Requirements card (original code stays hidden)
           Padding(
@@ -219,6 +485,16 @@ class _RecallScreenState extends ConsumerState<RecallScreen> {
                         ),
                       ),
                     ),
+                    if (challenge.kind != ChallengeKind.web) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        RecallCheckEvaluator.limitNoteFor(challenge.kind),
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: AppColors.muted,
+                        ),
+                      ),
+                    ],
                   ],
                 ],
               ),
@@ -230,37 +506,59 @@ class _RecallScreenState extends ConsumerState<RecallScreen> {
             color: AppColors.surface,
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
             child: Row(
-              children: List.generate(_files.length, (index) {
-                final file = _files[index];
-                final selected = index == _selectedFileIndex;
-                return Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: ChoiceChip(
-                    label: Text(
-                      file.name,
-                      style: AppTheme.codeStyle(
-                        fontSize: 12,
-                        color: selected ? AppColors.text : AppColors.muted,
+              children: challenge.kind == ChallengeKind.web
+                  ? List.generate(_files.length, (index) {
+                      final file = _files[index];
+                      final selected = index == _selectedFileIndex;
+                      return Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: ChoiceChip(
+                          label: Text(
+                            file.name,
+                            style: AppTheme.codeStyle(
+                              fontSize: 12,
+                              color: selected ? AppColors.text : AppColors.muted,
+                            ),
+                          ),
+                          selected: selected,
+                          selectedColor: AppColors.accent.withValues(alpha: 0.25),
+                          backgroundColor: AppColors.card,
+                          side: BorderSide(
+                            color: selected ? AppColors.accent : AppColors.border,
+                          ),
+                          onSelected: (_) => _selectTab(index),
+                        ),
+                      );
+                    })
+                  : [
+                      ChoiceChip(
+                        label: Text(
+                          challenge.kind == ChallengeKind.flutter
+                              ? 'main.dart'
+                              : 'index.js',
+                          style: AppTheme.codeStyle(
+                            fontSize: 12,
+                            color: AppColors.text,
+                          ),
+                        ),
+                        selected: true,
+                        selectedColor: AppColors.accent.withValues(alpha: 0.25),
+                        backgroundColor: AppColors.card,
+                        side: const BorderSide(color: AppColors.accent),
+                        onSelected: (_) {},
                       ),
-                    ),
-                    selected: selected,
-                    selectedColor: AppColors.accent.withValues(alpha: 0.25),
-                    backgroundColor: AppColors.card,
-                    side: BorderSide(
-                      color: selected ? AppColors.accent : AppColors.border,
-                    ),
-                    onSelected: (_) => _selectTab(index),
-                  ),
-                );
-              }),
+                    ],
             ),
           ),
 
-          // Empty Recall CodeMirror 6 Editor + quick-symbol key row
+          // Recall CodeMirror 6 Editor + quick-symbol key row
           Expanded(
             child: CodeMirrorEditor(
+              key: ValueKey(
+                'recall-editor-$_selectedChallengeId-${_selectedLevel.name}',
+              ),
               controller: _editorController,
-              initialCode: '',
+              initialCode: _codeForTab(_selectedFileIndex),
               language: _files[_selectedFileIndex].lang,
               onChanged: _onCodeChanged,
             ),

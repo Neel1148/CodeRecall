@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import { User } from '../models/User.js';
 import { Project } from '../models/Project.js';
 import { ProjectFile } from '../models/ProjectFile.js';
@@ -29,7 +30,9 @@ export const mongoStore = {
   },
 
   async listProjects(userId) {
-    const projects = await Project.find({ userId }).sort({ updatedAt: -1 }).lean();
+    const projects = await Project.find({ userId, deletedAt: null })
+      .sort({ updatedAt: -1 })
+      .lean();
     const projectIds = projects.map((p) => p._id);
     const files = await ProjectFile.find({
       projectId: { $in: projectIds },
@@ -52,20 +55,85 @@ export const mongoStore = {
     }));
   },
 
-  async createProject(userId, { name, clientId, files }) {
+  async listDeletedProjects(userId) {
+    const projects = await Project.find({
+      userId,
+      deletedAt: { $ne: null },
+    }).lean();
+    return projects.map((p) => ({
+      id: String(p._id),
+      clientId: p.clientId || null,
+      deletedAt: p.deletedAt,
+    }));
+  },
+
+  async createProject(userId, { name, clientId, files, updatedAt }) {
     let project = null;
     if (clientId) {
       project = await Project.findOne({ userId, clientId });
     }
-    if (!project) {
-      project = await Project.create({ userId, clientId, name });
-    } else if (name) {
-      project.name = name;
-      await project.save();
+
+    if (project) {
+      const serverDeletedAt = project.deletedAt
+        ? new Date(project.deletedAt).getTime()
+        : null;
+      const clientTime = updatedAt ? new Date(updatedAt).getTime() : null;
+
+      if (serverDeletedAt !== null) {
+        if (clientTime !== null && clientTime > serverDeletedAt) {
+          project.deletedAt = null;
+        } else {
+          return {
+            id: String(project._id),
+            clientId: project.clientId || null,
+            name: project.name,
+            updatedAt: project.updatedAt,
+            deletedAt: project.deletedAt,
+            files: [],
+          };
+        }
+      } else {
+        const serverTime = new Date(project.updatedAt).getTime();
+        if (clientTime !== null && clientTime <= serverTime) {
+          const savedFiles = await ProjectFile.find({
+            projectId: project._id,
+            userId,
+          }).lean();
+          return {
+            id: String(project._id),
+            clientId: project.clientId || null,
+            name: project.name,
+            updatedAt: project.updatedAt,
+            files: savedFiles.map((f) => ({ path: f.path, content: f.content })),
+          };
+        }
+      }
+
+      if (name) {
+        project.name = name;
+      }
+      project.updatedAt = updatedAt || new Date();
+      await project.save({ timestamps: false });
+    } else {
+      const effectiveUpdatedAt = updatedAt || new Date();
+      project = new Project({
+        userId,
+        clientId,
+        name,
+        createdAt: effectiveUpdatedAt,
+        updatedAt: effectiveUpdatedAt,
+      });
+      await project.save({ timestamps: false });
     }
 
     if (files && files.length > 0) {
-      await this.upsertProjectFiles(userId, String(project._id), files);
+      for (const f of files) {
+        await ProjectFile.findOneAndUpdate(
+          { projectId: project._id, userId, path: f.path },
+          { $set: { content: f.content } },
+          { upsert: true, new: true }
+        );
+      }
     }
 
     const savedFiles = await ProjectFile.find({
@@ -83,18 +151,42 @@ export const mongoStore = {
   },
 
   async findProjectOwnedBy(userId, projectId) {
-    return Project.findOne({ _id: projectId, userId }).lean();
+    const query = mongoose.Types.ObjectId.isValid(projectId)
+      ? { userId, deletedAt: null, $or: [{ _id: projectId }, { clientId: projectId }] }
+      : { userId, deletedAt: null, clientId: projectId };
+    return Project.findOne(query).lean();
   },
 
-  async upsertProjectFiles(userId, projectId, files, name) {
-    const project = await Project.findOne({ _id: projectId, userId });
+  async upsertProjectFiles(userId, projectId, files, name, updatedAt) {
+    const query = mongoose.Types.ObjectId.isValid(projectId)
+      ? { userId, deletedAt: null, $or: [{ _id: projectId }, { clientId: projectId }] }
+      : { userId, deletedAt: null, clientId: projectId };
+    const project = await Project.findOne(query);
     if (!project) return null;
+
+    if (
+      updatedAt &&
+      project.updatedAt &&
+      new Date(updatedAt).getTime() <= new Date(project.updatedAt).getTime()
+    ) {
+      const savedFiles = await ProjectFile.find({
+        projectId: project._id,
+        userId,
+      }).lean();
+      return {
+        id: String(project._id),
+        clientId: project.clientId || null,
+        name: project.name,
+        updatedAt: project.updatedAt,
+        files: savedFiles.map((f) => ({ path: f.path, content: f.content })),
+      };
+    }
 
     if (name) {
       project.name = name;
     }
-    project.updatedAt = new Date();
-    await project.save();
+    project.updatedAt = updatedAt || new Date();
+    await project.save({ timestamps: false });
 
     for (const f of files) {
       await ProjectFile.findOneAndUpdate(
@@ -118,9 +210,29 @@ export const mongoStore = {
     };
   },
 
-  async deleteProject(userId, projectId) {
-    const project = await Project.findOneAndDelete({ _id: projectId, userId });
+  async deleteProject(userId, projectId, deletedAt) {
+    const query = mongoose.Types.ObjectId.isValid(projectId)
+      ? { userId, $or: [{ _id: projectId }, { clientId: projectId }] }
+      : { userId, clientId: projectId };
+    const project = await Project.findOne(query);
     if (!project) return false;
+
+    if (project.deletedAt != null) {
+      return true;
+    }
+
+    const effectiveDeletedAt = deletedAt || new Date();
+    if (
+      deletedAt &&
+      project.updatedAt &&
+      new Date(deletedAt).getTime() < new Date(project.updatedAt).getTime()
+    ) {
+      return false;
+    }
+
+    project.deletedAt = effectiveDeletedAt;
+    project.updatedAt = effectiveDeletedAt;
+    await project.save({ timestamps: false });
     await ProjectFile.deleteMany({ projectId: project._id, userId });
     return true;
   },

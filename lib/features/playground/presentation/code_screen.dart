@@ -276,6 +276,17 @@ class CodeScreen extends ConsumerWidget {
                             ),
                           ),
                           IconButton(
+                            tooltip: 'Turn into Recall Challenge',
+                            icon: const Icon(
+                              Icons.quiz_outlined,
+                              color: AppColors.accent,
+                              size: 20,
+                            ),
+                            onPressed: () => context.push(
+                              '${AppRoutes.createChallenge}?projectId=${project.id}',
+                            ),
+                          ),
+                          IconButton(
                             tooltip: 'Delete project',
                             icon: const Icon(
                               Icons.delete_outline_rounded,

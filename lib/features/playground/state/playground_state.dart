@@ -52,7 +52,9 @@ class ProjectsNotifier extends AsyncNotifier<List<Project>> {
   }
 
   Future<void> deleteProject(String id) async {
-    await ref.read(projectRepositoryProvider).delete(id);
+    final repo = ref.read(projectRepositoryProvider);
+    await repo.delete(id);
+    await repo.recordDeletion(id, DateTime.now());
     final current = state.value ?? [];
     state = AsyncData(current.where((p) => p.id != id).toList());
   }
@@ -64,18 +66,26 @@ class ProjectsNotifier extends AsyncNotifier<List<Project>> {
     }
     final repo = ref.read(projectRepositoryProvider);
     final local = state.value ?? await repo.loadAll();
+    final localDeletions = await repo.loadDeletedTombstones();
     final syncService = ProjectSyncService(ref.read(apiClientProvider));
-    final synced = await syncService.syncAll(
+    final result = await syncService.syncAll(
       baseUrl: auth.baseUrl,
       token: auth.token!,
       localProjects: local,
+      localDeletions: localDeletions,
     );
-    for (final p in synced) {
+    for (final id in result.deletedLocalIds) {
+      await repo.delete(id);
+    }
+    for (final p in result.projectsToSave) {
       await repo.save(p);
+    }
+    for (final id in result.clearedTombstoneIds) {
+      await repo.clearDeletion(id);
     }
     final merged = await repo.loadAll();
     state = AsyncData(merged);
-    return synced.length;
+    return merged.length;
   }
 }
 
