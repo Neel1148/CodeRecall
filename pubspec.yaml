@@ -67,6 +67,7 @@ flutter:
   assets:
     - assets/editor/
     - assets/preview/
+    - assets/academy/
 
   fonts:
     - family: Inter

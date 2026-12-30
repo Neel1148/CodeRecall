@@ -1,5 +1,6 @@
 import express from 'express';
 import cors from 'cors';
+import { createAcademyRouter } from './routes/academy.js';
 import { createAiRouter } from './routes/ai.js';
 import { createAuthRouter } from './routes/auth.js';
 import { createExecutionRouter } from './routes/execution.js';
@@ -23,6 +24,7 @@ export function createApp({
 
   app.use('/auth', createAuthRouter(store));
   app.use('/learning', createLearningRouter());
+  app.use('/api', createAcademyRouter(store));
   app.use('/projects', createProjectsRouter(store));
   app.use('/ai', createAiRouter(store));
   app.use('/execution', createExecutionRouter(store));

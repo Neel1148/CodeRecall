@@ -5,6 +5,13 @@ import { ProjectFile } from '../models/ProjectFile.js';
 import { Progress } from '../models/Progress.js';
 import { AiSession } from '../models/AiSession.js';
 import { ExecutionJob } from '../models/ExecutionJob.js';
+import {
+  CertificateModel,
+  LessonProgressModel,
+  QuizResultModel,
+  UserEnrollmentModel,
+} from '../models/Academy.js';
+import { BADGE_DEFINITIONS, getCourseById, getLessonById } from '../data/academy/index.js';
 import { runIsolatedJob } from '../workers/executionWorker.js';
 
 export const mongoStore = {
@@ -369,6 +376,150 @@ export const mongoStore = {
       stdout: job.stdout,
       stderr: job.stderr,
       exitCode: job.exitCode,
+    };
+  },
+
+  async enrollInCourse(userId, courseId) {
+    const doc = await UserEnrollmentModel.findOneAndUpdate(
+      { userId, courseId },
+      { $setOnInsert: { userId, courseId, enrolledAt: new Date(), progressPercent: 0 } },
+      { upsert: true, new: true }
+    ).lean();
+    return {
+      courseId: doc.courseId,
+      enrolledAt: doc.enrolledAt,
+      completedAt: doc.completedAt,
+      progressPercent: doc.progressPercent,
+    };
+  },
+
+  async completeLesson(userId, lessonId, { xpEarned = 50, completedAt } = {}) {
+    const lesson = getLessonById(lessonId);
+    if (!lesson) return null;
+
+    await this.enrollInCourse(userId, lesson.courseId);
+    await LessonProgressModel.findOneAndUpdate(
+      { userId, lessonId },
+      {
+        $setOnInsert: {
+          userId,
+          lessonId,
+          courseId: lesson.courseId,
+          completed: true,
+          xpEarned,
+          completedAt: completedAt ? new Date(completedAt) : new Date(),
+        },
+      },
+      { upsert: true }
+    );
+
+    const doneCount = await LessonProgressModel.countDocuments({ userId, courseId: lesson.courseId });
+    const course = getCourseById(lesson.courseId);
+    const pct = course?.totalLessons ? Math.round((doneCount / course.totalLessons) * 100) : 0;
+
+    await UserEnrollmentModel.findOneAndUpdate(
+      { userId, courseId: lesson.courseId },
+      {
+        $set: {
+          progressPercent: pct,
+          ...(pct >= 100 ? { completedAt: new Date() } : {}),
+        },
+      }
+    );
+
+    if (pct >= 100) {
+      await CertificateModel.findOneAndUpdate(
+        { userId, courseId: lesson.courseId },
+        {
+          $setOnInsert: {
+            userId,
+            courseId: lesson.courseId,
+            certificateCode: `CR-${lesson.courseId.toUpperCase()}-${String(userId).slice(-6)}`,
+            issuedAt: new Date(),
+          },
+        },
+        { upsert: true }
+      );
+    }
+
+    return this.getUserAcademyProgress(userId);
+  },
+
+  async submitQuizResult(userId, quizId, { lessonId, courseId, answers, score, total, passed }) {
+    const doc = await QuizResultModel.create({
+      userId,
+      quizId,
+      lessonId,
+      courseId,
+      score,
+      total,
+      passed,
+      answers,
+    });
+    return {
+      quizId: doc.quizId,
+      lessonId: doc.lessonId,
+      courseId: doc.courseId,
+      answers: doc.answers,
+      score: doc.score,
+      total: doc.total,
+      passed: doc.passed,
+      submittedAt: doc.submittedAt,
+    };
+  },
+
+  async getUserAcademyProgress(userId) {
+    const [enrollments, lpDocs, qrDocs, certDocs] = await Promise.all([
+      UserEnrollmentModel.find({ userId }).lean(),
+      LessonProgressModel.find({ userId }).lean(),
+      QuizResultModel.find({ userId }).sort({ submittedAt: -1 }).lean(),
+      CertificateModel.find({ userId }).lean(),
+    ]);
+
+    const completedLessonIds = lpDocs.map((d) => d.lessonId);
+    const quizResults = qrDocs.map((r) => ({
+      quizId: r.quizId,
+      lessonId: r.lessonId,
+      courseId: r.courseId,
+      score: r.score,
+      total: r.total,
+      passed: r.passed,
+      answers: r.answers || [],
+      submittedAt: r.submittedAt,
+    }));
+    const certificates = certDocs.map((c) => ({
+      courseId: c.courseId,
+      courseTitle: getCourseById(c.courseId)?.title || c.courseId,
+      certificateCode: c.certificateCode,
+      issuedAt: c.issuedAt,
+    }));
+
+    const totalXp =
+      lpDocs.reduce((s, d) => s + (d.xpEarned || 50), 0) +
+      quizResults.filter((q) => q.passed).length * 25;
+    const streakDays = completedLessonIds.length > 0 ? 1 : 0;
+
+    return {
+      enrollments: enrollments.map((e) => ({
+        courseId: e.courseId,
+        enrolledAt: e.enrolledAt,
+        completedAt: e.completedAt,
+        progressPercent: e.progressPercent,
+      })),
+      completedLessonIds,
+      quizResults,
+      certificates,
+      totalXp,
+      streakDays,
+      badges: BADGE_DEFINITIONS.map((b) => ({
+        ...b,
+        earned:
+          (b.id === 'first-lesson' && completedLessonIds.length >= 1) ||
+          (b.id === 'five-lessons' && completedLessonIds.length >= 5) ||
+          (b.id === 'quiz-ace' && quizResults.some((q) => q.total > 0 && q.score === q.total)) ||
+          (b.id === 'streak-3' && streakDays >= 3) ||
+          (b.id === 'course-grad' && certificates.length >= 1),
+      })),
     };
   },
 };

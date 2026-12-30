@@ -471,6 +471,62 @@ export async function answerCodeFollowUp({
   };
 }
 
+export async function generateLessonPractice({
+  trackTitle = 'CodeRecall',
+  chapterTitle = '',
+  title = '',
+  exercise = '',
+  practiceKind = 'web',
+  practiceKeywords = [],
+  focusPrompt = '',
+}) {
+  const topicLabel = (focusPrompt || '').trim() || chapterTitle || title || trackTitle;
+  const kw = Array.isArray(practiceKeywords) && practiceKeywords.length > 0
+    ? practiceKeywords
+    : [topicLabel];
+
+  return {
+    title: `${trackTitle}: ${topicLabel} Practice`,
+    description: exercise || `Practice ${topicLabel} in ${trackTitle}.`,
+    requirements: [
+      `Apply ${topicLabel} concepts`,
+      ...kw.slice(0, 2).map((k) => `Include ${k} in your solution`),
+    ],
+    checks:
+      practiceKind === 'flutter' || practiceKind === 'backend'
+        ? [
+            {
+              id: 'topic-check',
+              label: `Uses ${kw[0]} in solution`,
+              jsAssertion: '',
+              expectedOutput: String(kw[0]),
+            },
+          ]
+        : [
+            {
+              id: 'has-content',
+              label: 'Renders visible output',
+              jsAssertion:
+                'return (document.body.textContent || "").trim().length > 0 || document.body.children.length > 0;',
+            },
+          ],
+    practiceQuestions: [
+      {
+        question: `What is the main goal of "${topicLabel}" in ${trackTitle}?`,
+        options: [
+          `Apply ${kw[0]} cleanly and predictably`,
+          'Avoid modular code',
+          'Ignore state and edge cases',
+          'Hardcode all outputs',
+        ],
+        correctIndex: 0,
+        explanation: `${topicLabel} helps you write clean, maintainable ${trackTitle} code.`,
+      },
+    ],
+    source: 'fallback',
+  };
+}
+
 function buildFallbackChapterChallenge({
   courseId = 'flutter',
   courseTitle = 'Flutter',

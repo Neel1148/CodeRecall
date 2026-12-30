@@ -1,5 +1,6 @@
 import mysql from 'mysql2/promise';
 import { env } from '../config/env.js';
+import { ACADEMY_COURSES, BADGE_DEFINITIONS, getCourseById, getLessonById } from '../data/academy/index.js';
 import { runIsolatedJob } from '../workers/executionWorker.js';
 
 let pool = null;
@@ -139,6 +140,274 @@ export const mariadbStore = {
         FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
       )
     `);
+
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS courses (
+        id VARCHAR(64) PRIMARY KEY,
+        slug VARCHAR(64) NOT NULL UNIQUE,
+        title VARCHAR(180) NOT NULL,
+        description TEXT NOT NULL,
+        language VARCHAR(40) NOT NULL,
+        difficulty VARCHAR(32) NOT NULL,
+        estimated_hours INT NOT NULL DEFAULT 1,
+        icon_key VARCHAR(40) NOT NULL DEFAULT 'code',
+        what_you_learn_json JSON NOT NULL,
+        prerequisites_json JSON NOT NULL,
+        total_modules INT NOT NULL DEFAULT 0,
+        total_lessons INT NOT NULL DEFAULT 0,
+        is_popular TINYINT(1) NOT NULL DEFAULT 0
+      )
+    `);
+
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS modules (
+        id VARCHAR(64) PRIMARY KEY,
+        course_id VARCHAR(64) NOT NULL,
+        section_title VARCHAR(120) NULL,
+        title VARCHAR(180) NOT NULL,
+        description TEXT NOT NULL,
+        order_index INT NOT NULL DEFAULT 0,
+        is_project_module TINYINT(1) NOT NULL DEFAULT 0,
+        FOREIGN KEY (course_id) REFERENCES courses(id) ON DELETE CASCADE
+      )
+    `);
+
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS lessons (
+        id VARCHAR(64) PRIMARY KEY,
+        module_id VARCHAR(64) NOT NULL,
+        course_id VARCHAR(64) NOT NULL,
+        title VARCHAR(200) NOT NULL,
+        difficulty VARCHAR(32) NOT NULL DEFAULT 'beginner',
+        estimated_minutes INT NOT NULL DEFAULT 12,
+        order_index INT NOT NULL DEFAULT 0,
+        prerequisite_lesson_id VARCHAR(64) NULL,
+        next_lesson_id VARCHAR(64) NULL,
+        FOREIGN KEY (module_id) REFERENCES modules(id) ON DELETE CASCADE,
+        FOREIGN KEY (course_id) REFERENCES courses(id) ON DELETE CASCADE
+      )
+    `);
+
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS lesson_content (
+        lesson_id VARCHAR(64) PRIMARY KEY,
+        objectives_json JSON NOT NULL,
+        simple_explanation MEDIUMTEXT NOT NULL,
+        detailed_explanation MEDIUMTEXT NOT NULL,
+        syntax_explanation TEXT NOT NULL,
+        code_examples_json JSON NOT NULL,
+        line_by_line_json JSON NOT NULL,
+        expected_output TEXT NOT NULL,
+        common_mistakes_json JSON NOT NULL,
+        practical_examples_json JSON NOT NULL,
+        summary TEXT NOT NULL,
+        next_lesson_recommendation TEXT NOT NULL,
+        FOREIGN KEY (lesson_id) REFERENCES lessons(id) ON DELETE CASCADE
+      )
+    `);
+
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS exercises (
+        id VARCHAR(80) PRIMARY KEY,
+        lesson_id VARCHAR(64) NOT NULL,
+        title VARCHAR(180) NOT NULL,
+        description TEXT NOT NULL,
+        difficulty VARCHAR(32) NOT NULL DEFAULT 'beginner',
+        language VARCHAR(40) NOT NULL DEFAULT 'html',
+        starter_code MEDIUMTEXT NOT NULL,
+        expected_output TEXT NOT NULL,
+        hints_json JSON NOT NULL,
+        solution_code MEDIUMTEXT NOT NULL,
+        solution_explanation TEXT NOT NULL,
+        validation_rules_json JSON NOT NULL,
+        FOREIGN KEY (lesson_id) REFERENCES lessons(id) ON DELETE CASCADE
+      )
+    `);
+
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS quizzes (
+        id VARCHAR(80) PRIMARY KEY,
+        lesson_id VARCHAR(64) NOT NULL,
+        title VARCHAR(200) NOT NULL,
+        passing_score INT NOT NULL DEFAULT 70,
+        FOREIGN KEY (lesson_id) REFERENCES lessons(id) ON DELETE CASCADE
+      )
+    `);
+
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS quiz_questions (
+        id VARCHAR(80) PRIMARY KEY,
+        quiz_id VARCHAR(80) NOT NULL,
+        question TEXT NOT NULL,
+        options_json JSON NOT NULL,
+        correct_index INT NOT NULL,
+        explanation TEXT NOT NULL,
+        order_index INT NOT NULL DEFAULT 0,
+        FOREIGN KEY (quiz_id) REFERENCES quizzes(id) ON DELETE CASCADE
+      )
+    `);
+
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS user_enrollments (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        user_id INT NOT NULL,
+        course_id VARCHAR(64) NOT NULL,
+        enrolled_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+        completed_at DATETIME(3) NULL,
+        progress_percent INT NOT NULL DEFAULT 0,
+        UNIQUE KEY uq_user_course (user_id, course_id),
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+      )
+    `);
+
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS lesson_progress (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        user_id INT NOT NULL,
+        lesson_id VARCHAR(64) NOT NULL,
+        course_id VARCHAR(64) NOT NULL,
+        completed TINYINT(1) NOT NULL DEFAULT 1,
+        xp_earned INT NOT NULL DEFAULT 50,
+        completed_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+        UNIQUE KEY uq_user_lesson (user_id, lesson_id),
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+      )
+    `);
+
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS quiz_results (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        user_id INT NOT NULL,
+        quiz_id VARCHAR(80) NOT NULL,
+        lesson_id VARCHAR(64) NOT NULL,
+        course_id VARCHAR(64) NOT NULL,
+        score INT NOT NULL,
+        total INT NOT NULL,
+        passed TINYINT(1) NOT NULL DEFAULT 0,
+        answers_json JSON NOT NULL,
+        submitted_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+        INDEX idx_quiz_user (user_id),
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+      )
+    `);
+
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS certificates (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        user_id INT NOT NULL,
+        course_id VARCHAR(64) NOT NULL,
+        certificate_code VARCHAR(80) NOT NULL UNIQUE,
+        issued_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+        UNIQUE KEY uq_cert_user_course (user_id, course_id),
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+      )
+    `);
+
+    await this.seedAcademyCatalog();
+  },
+
+  async seedAcademyCatalog() {
+    for (const c of ACADEMY_COURSES) {
+      await getPool().query(
+        `INSERT INTO courses (id, slug, title, description, language, difficulty, estimated_hours, icon_key, what_you_learn_json, prerequisites_json, total_modules, total_lessons, is_popular)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE title = VALUES(title), description = VALUES(description), total_modules = VALUES(total_modules), total_lessons = VALUES(total_lessons)`,
+        [
+          c.id,
+          c.slug,
+          c.title,
+          c.description,
+          c.language,
+          c.difficulty,
+          c.estimatedHours,
+          c.iconKey,
+          JSON.stringify(c.whatYouLearn),
+          JSON.stringify(c.prerequisites),
+          c.totalModules,
+          c.totalLessons,
+          c.isPopular ? 1 : 0,
+        ]
+      );
+
+      for (let mi = 0; mi < c.modules.length; mi++) {
+        const m = c.modules[mi];
+        await getPool().query(
+          `INSERT INTO modules (id, course_id, section_title, title, description, order_index, is_project_module)
+           VALUES (?, ?, ?, ?, ?, ?, ?)
+           ON DUPLICATE KEY UPDATE title = VALUES(title), description = VALUES(description)`,
+          [m.id, c.id, m.sectionTitle || null, m.title, m.description, mi + 1, m.isProjectModule ? 1 : 0]
+        );
+
+        for (const l of m.lessons) {
+          await getPool().query(
+            `INSERT INTO lessons (id, module_id, course_id, title, difficulty, estimated_minutes, order_index, prerequisite_lesson_id, next_lesson_id)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE title = VALUES(title), next_lesson_id = VALUES(next_lesson_id)`,
+            [l.id, m.id, c.id, l.title, l.difficulty, l.estimatedMinutes, l.orderIndex, l.prerequisiteLessonId, l.nextLessonId]
+          );
+
+          await getPool().query(
+            `INSERT INTO lesson_content (lesson_id, objectives_json, simple_explanation, detailed_explanation, syntax_explanation, code_examples_json, line_by_line_json, expected_output, common_mistakes_json, practical_examples_json, summary, next_lesson_recommendation)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE simple_explanation = VALUES(simple_explanation), detailed_explanation = VALUES(detailed_explanation)`,
+            [
+              l.id,
+              JSON.stringify(l.objectives),
+              l.simpleExplanation,
+              l.detailedExplanation,
+              l.syntaxExplanation,
+              JSON.stringify(l.codeExamples),
+              JSON.stringify(l.lineByLineExplanation),
+              l.expectedOutput,
+              JSON.stringify(l.commonMistakes),
+              JSON.stringify(l.practicalExamples),
+              l.summary,
+              l.nextLessonRecommendation,
+            ]
+          );
+
+          for (const ex of l.exercises || []) {
+            await getPool().query(
+              `INSERT INTO exercises (id, lesson_id, title, description, difficulty, language, starter_code, expected_output, hints_json, solution_code, solution_explanation, validation_rules_json)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ON DUPLICATE KEY UPDATE title = VALUES(title), solution_code = VALUES(solution_code)`,
+              [
+                ex.id,
+                l.id,
+                ex.title,
+                ex.description,
+                ex.difficulty,
+                ex.language,
+                ex.starterCode || '',
+                ex.expectedOutput || '',
+                JSON.stringify(ex.hints || []),
+                ex.solutionCode || '',
+                ex.solutionExplanation || '',
+                JSON.stringify(ex.validationRules || {}),
+              ]
+            );
+          }
+
+          if (l.quiz && l.quiz.length > 0) {
+            const qid = `quiz-${l.id}`;
+            await getPool().query(
+              `INSERT INTO quizzes (id, lesson_id, title, passing_score) VALUES (?, ?, ?, 70)
+               ON DUPLICATE KEY UPDATE title = VALUES(title)`,
+              [qid, l.id, `${l.title} Quiz`]
+            );
+            for (let qi = 0; qi < l.quiz.length; qi++) {
+              const qq = l.quiz[qi];
+              await getPool().query(
+                `INSERT INTO quiz_questions (id, quiz_id, question, options_json, correct_index, explanation, order_index)
+                 VALUES (?, ?, ?, ?, ?, ?, ?)
+                 ON DUPLICATE KEY UPDATE question = VALUES(question), correct_index = VALUES(correct_index)`,
+                [qq.id, qid, qq.question, JSON.stringify(qq.options), qq.correctIndex, qq.explanation, qi + 1]
+              );
+            }
+          }
+        }
+      }
+    }
   },
 
   async close() {
@@ -549,6 +818,135 @@ export const mariadbStore = {
       stdout: job.stdout,
       stderr: job.stderr,
       exitCode: job.exit_code,
+    };
+  },
+
+  async enrollInCourse(userId, courseId) {
+    const uid = Number(userId);
+    await getPool().query(
+      `INSERT IGNORE INTO user_enrollments (user_id, course_id, progress_percent) VALUES (?, ?, 0)`,
+      [uid, courseId]
+    );
+    const [rows] = await getPool().query(
+      'SELECT * FROM user_enrollments WHERE user_id = ? AND course_id = ? LIMIT 1',
+      [uid, courseId]
+    );
+    const row = rows[0];
+    return {
+      courseId: row.course_id,
+      enrolledAt: row.enrolled_at,
+      completedAt: row.completed_at,
+      progressPercent: row.progress_percent,
+    };
+  },
+
+  async completeLesson(userId, lessonId, { xpEarned = 50, completedAt } = {}) {
+    const uid = Number(userId);
+    const lesson = getLessonById(lessonId);
+    if (!lesson) return null;
+
+    await this.enrollInCourse(uid, lesson.courseId);
+    await getPool().query(
+      `INSERT IGNORE INTO lesson_progress (user_id, lesson_id, course_id, completed, xp_earned, completed_at)
+       VALUES (?, ?, ?, 1, ?, ?)`,
+      [uid, lessonId, lesson.courseId, xpEarned, completedAt ? new Date(completedAt) : new Date()]
+    );
+
+    const [doneRows] = await getPool().query(
+      'SELECT COUNT(*) AS cnt FROM lesson_progress WHERE user_id = ? AND course_id = ?',
+      [uid, lesson.courseId]
+    );
+    const course = getCourseById(lesson.courseId);
+    const pct = course?.totalLessons
+      ? Math.round(((doneRows[0]?.cnt || 0) / course.totalLessons) * 100)
+      : 0;
+
+    await getPool().query(
+      `UPDATE user_enrollments SET progress_percent = ?, completed_at = CASE WHEN ? >= 100 AND completed_at IS NULL THEN NOW(3) ELSE completed_at END
+       WHERE user_id = ? AND course_id = ?`,
+      [pct, pct, uid, lesson.courseId]
+    );
+
+    if (pct >= 100) {
+      await getPool().query(
+        `INSERT IGNORE INTO certificates (user_id, course_id, certificate_code) VALUES (?, ?, ?)`,
+        [uid, lesson.courseId, `CR-${lesson.courseId.toUpperCase()}-${uid}`]
+      );
+    }
+
+    return this.getUserAcademyProgress(uid);
+  },
+
+  async submitQuizResult(userId, quizId, { lessonId, courseId, answers, score, total, passed }) {
+    const uid = Number(userId);
+    await getPool().query(
+      `INSERT INTO quiz_results (user_id, quiz_id, lesson_id, course_id, score, total, passed, answers_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [uid, quizId, lessonId, courseId, score, total, passed ? 1 : 0, JSON.stringify(answers || [])]
+    );
+    return {
+      quizId,
+      lessonId,
+      courseId,
+      answers,
+      score,
+      total,
+      passed,
+      submittedAt: new Date().toISOString(),
+    };
+  },
+
+  async getUserAcademyProgress(userId) {
+    const uid = Number(userId);
+    const [enrRows] = await getPool().query('SELECT * FROM user_enrollments WHERE user_id = ?', [uid]);
+    const [lpRows] = await getPool().query('SELECT lesson_id, xp_earned FROM lesson_progress WHERE user_id = ?', [uid]);
+    const [qrRows] = await getPool().query('SELECT * FROM quiz_results WHERE user_id = ? ORDER BY submitted_at DESC', [uid]);
+    const [certRows] = await getPool().query('SELECT * FROM certificates WHERE user_id = ?', [uid]);
+
+    const completedLessonIds = lpRows.map((r) => r.lesson_id);
+    const quizResults = qrRows.map((r) => ({
+      quizId: r.quiz_id,
+      lessonId: r.lesson_id,
+      courseId: r.course_id,
+      score: r.score,
+      total: r.total,
+      passed: Boolean(r.passed),
+      answers: parseJson(r.answers_json, []),
+      submittedAt: r.submitted_at,
+    }));
+    const certificates = certRows.map((c) => ({
+      courseId: c.course_id,
+      courseTitle: getCourseById(c.course_id)?.title || c.course_id,
+      certificateCode: c.certificate_code,
+      issuedAt: c.issued_at,
+    }));
+
+    const totalXp =
+      lpRows.reduce((s, r) => s + (r.xp_earned || 50), 0) +
+      quizResults.filter((q) => q.passed).length * 25;
+    const streakDays = completedLessonIds.length > 0 ? 1 : 0;
+
+    return {
+      enrollments: enrRows.map((e) => ({
+        courseId: e.course_id,
+        enrolledAt: e.enrolled_at,
+        completedAt: e.completed_at,
+        progressPercent: e.progress_percent,
+      })),
+      completedLessonIds,
+      quizResults,
+      certificates,
+      totalXp,
+      streakDays,
+      badges: BADGE_DEFINITIONS.map((b) => ({
+        ...b,
+        earned:
+          (b.id === 'first-lesson' && completedLessonIds.length >= 1) ||
+          (b.id === 'five-lessons' && completedLessonIds.length >= 5) ||
+          (b.id === 'quiz-ace' && quizResults.some((q) => q.total > 0 && q.score === q.total)) ||
+          (b.id === 'streak-3' && streakDays >= 3) ||
+          (b.id === 'course-grad' && certificates.length >= 1),
+      })),
     };
   },
 };

@@ -30,7 +30,16 @@ class _LearnScreenState extends ConsumerState<LearnScreen> {
     }).toList();
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Learn')),
+      appBar: AppBar(
+        title: const Text('Learn'),
+        actions: [
+          TextButton.icon(
+            onPressed: () => context.push(AppRoutes.allCourses),
+            icon: const Icon(Icons.school_rounded, size: 18),
+            label: const Text('Academy'),
+          ),
+        ],
+      ),
       body: Column(
         children: [
           Padding(

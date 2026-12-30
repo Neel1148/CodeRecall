@@ -1,4 +1,11 @@
 import 'package:go_router/go_router.dart';
+import '../../features/academy/presentation/academy_lesson_screen.dart';
+import '../../features/academy/presentation/academy_progress_screen.dart';
+import '../../features/academy/presentation/all_courses_screen.dart';
+import '../../features/academy/presentation/course_detail_screen.dart';
+import '../../features/academy/presentation/module_screen.dart';
+import '../../features/academy/presentation/practice_screen.dart';
+import '../../features/academy/presentation/quiz_screen.dart';
 import '../../features/ai_mentor/presentation/explain_code_screen.dart';
 import '../../features/auth/presentation/auth_screen.dart';
 import '../../features/backend_sandbox/presentation/backend_sandbox_screen.dart';
@@ -33,6 +40,13 @@ abstract final class AppRoutes {
   static const String auth = '/auth';
   static const String onboarding = '/onboarding';
   static const String lesson = '/lesson';
+  static const String allCourses = '/academy/courses';
+  static const String courseDetail = '/academy/course';
+  static const String academyModule = '/academy/module';
+  static const String academyLesson = '/academy/lesson';
+  static const String academyPractice = '/academy/practice';
+  static const String academyQuiz = '/academy/quiz';
+  static const String academyProgress = '/academy/progress';
   static const String flutterStudio = '/flutter-studio';
   static const String backendSandbox = '/backend-sandbox';
 }
@@ -145,6 +159,50 @@ final GoRouter appRouter = GoRouter(
     GoRoute(
       path: AppRoutes.backendSandbox,
       builder: (context, state) => const BackendSandboxScreen(),
+    ),
+    GoRoute(
+      path: AppRoutes.allCourses,
+      builder: (context, state) => const AllCoursesScreen(),
+    ),
+    GoRoute(
+      path: AppRoutes.courseDetail,
+      builder: (context, state) {
+        final id = state.uri.queryParameters['id'] ?? 'course-html';
+        return CourseDetailScreen(courseId: id);
+      },
+    ),
+    GoRoute(
+      path: AppRoutes.academyModule,
+      builder: (context, state) {
+        final courseId = state.uri.queryParameters['courseId'] ?? 'course-html';
+        final moduleId = state.uri.queryParameters['moduleId'] ?? 'html-mod-1';
+        return ModuleScreen(courseId: courseId, moduleId: moduleId);
+      },
+    ),
+    GoRoute(
+      path: AppRoutes.academyLesson,
+      builder: (context, state) {
+        final id = state.uri.queryParameters['id'] ?? 'html-1-1';
+        return AcademyLessonScreen(lessonId: id);
+      },
+    ),
+    GoRoute(
+      path: AppRoutes.academyPractice,
+      builder: (context, state) {
+        final lessonId = state.uri.queryParameters['lessonId'] ?? 'html-1-1';
+        return PracticeScreen(lessonId: lessonId);
+      },
+    ),
+    GoRoute(
+      path: AppRoutes.academyQuiz,
+      builder: (context, state) {
+        final lessonId = state.uri.queryParameters['lessonId'] ?? 'html-1-1';
+        return QuizScreen(lessonId: lessonId);
+      },
+    ),
+    GoRoute(
+      path: AppRoutes.academyProgress,
+      builder: (context, state) => const AcademyProgressScreen(),
     ),
   ],
 );
