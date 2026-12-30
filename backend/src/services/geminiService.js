@@ -7,7 +7,7 @@ const LEVEL_INSTRUCTIONS = {
   solution: 'Provide a clean, minimal working solution with a brief explanation.',
 };
 
-async function callGemini(prompt) {
+async function callGemini(prompt, { maxOutputTokens = 700 } = {}) {
   if (!env.geminiApiKey) {
     return null;
   }
@@ -18,7 +18,7 @@ async function callGemini(prompt) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       contents: [{ parts: [{ text: prompt }] }],
-      generationConfig: { temperature: 0.4, maxOutputTokens: 700 },
+      generationConfig: { temperature: 0.3, maxOutputTokens },
     }),
   });
 
@@ -310,22 +310,42 @@ function explainLineFallback(lineText, language) {
   return `Executes this ${language || 'code'} statement.`;
 }
 
+function isTrivialLine(lineText) {
+  const t = lineText.trim();
+  return !t || t === '}' || t === '});' || t === ');' || t === '];' || t === '{';
+}
+
 async function explainSingleChunk({
   rawLines,
   language = 'auto',
   startLine = 1,
 }) {
   const start = Math.max(1, Number(startLine) || 1);
+  const activeLines = rawLines
+    .map((text, idx) => ({ lineNumber: start + idx, text }))
+    .filter((item) => !isTrivialLine(item.text));
+
+  if (activeLines.length === 0) {
+    return {
+      summary: `Blank or structural ${language} lines.`,
+      lines: rawLines.map((text, idx) => ({
+        lineNumber: start + idx,
+        code: text,
+        explanation: explainLineFallback(text, language),
+      })),
+      source: 'fallback',
+    };
+  }
 
   const prompt = [
-    'Explain this code section in simple English for a learner.',
-    'Return strict JSON with keys: "summary" (1-2 simple sentences) and "lines" (array of { "lineNumber": number, "explanation": string } covering EVERY line starting at startLine).',
+    'Briefly explain this code in simple English (1 short sentence for summary, <=12 words per line).',
+    'Return strict JSON: {"summary": string, "lines": [{"lineNumber": number, "explanation": string}]} for the listed lines only.',
     `Language: ${language}`,
-    `StartLine: ${start}`,
-    rawLines.map((l, i) => `${start + i}: ${l}`).join('\n'),
+    activeLines.map((l) => `${l.lineNumber}: ${l.text}`).join('\n'),
   ].join('\n\n');
 
-  const geminiText = await callGemini(prompt).catch(() => null);
+  const maxOutputTokens = Math.min(450, Math.max(150, 80 + activeLines.length * 24));
+  const geminiText = await callGemini(prompt, { maxOutputTokens }).catch(() => null);
   if (geminiText) {
     try {
       const cleaned = geminiText.replace(/```json|```/g, '').trim();
@@ -386,16 +406,28 @@ export async function explainCodeSection({
     return explainSingleChunk({ rawLines, language, startLine: start });
   }
 
+  const chunks = [];
+  for (let i = 0; i < rawLines.length; i += chunkSize) {
+    chunks.push({
+      chunk: rawLines.slice(i, i + chunkSize),
+      startLine: start + i,
+    });
+  }
+
+  const results = await Promise.all(
+    chunks.map(({ chunk, startLine: chunkStart }) =>
+      explainSingleChunk({
+        rawLines: chunk,
+        language,
+        startLine: chunkStart,
+      })
+    )
+  );
+
   const summaries = [];
   const allLines = [];
   let source = 'fallback';
-  for (let i = 0; i < rawLines.length; i += chunkSize) {
-    const chunk = rawLines.slice(i, i + chunkSize);
-    const res = await explainSingleChunk({
-      rawLines: chunk,
-      language,
-      startLine: start + i,
-    });
+  for (const res of results) {
     if (res.summary) summaries.push(res.summary);
     allLines.push(...res.lines);
     if (res.source === 'gemini') source = 'gemini';

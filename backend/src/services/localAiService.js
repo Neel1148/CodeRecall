@@ -218,15 +218,26 @@ export async function explainCodeSection({
 }) {
   const rawLines = String(code || '').replace(/\r\n/g, '\n').split('\n');
   const start = Math.max(1, Number(startLine) || 1);
-  const numbered = rawLines.map((l, i) => `${start + i}: ${l}`).join('\n');
+  const isTrivial = (l) => {
+    const t = l.trim();
+    return !t || t === '}' || t === '});' || t === ');' || t === '];' || t === '{';
+  };
+  const activeLines = rawLines
+    .map((text, idx) => ({ lineNumber: start + idx, text }))
+    .filter((item) => !isTrivial(item.text));
+
+  const numbered = (activeLines.length > 0
+    ? activeLines.map((l) => `${l.lineNumber}: ${l.text}`)
+    : rawLines.map((l, i) => `${start + i}: ${l}`)
+  ).join('\n');
 
   const prompt = [
-    'Explain this code section in simple English for a learner.',
-    'Return strict JSON with keys: "summary" (1-2 simple sentences) and "lines" (array of { "lineNumber": number, "explanation": string } covering EVERY line starting at startLine).',
+    'Briefly explain this code in simple English (1 short sentence summary, <=12 words per line).',
+    'Return strict JSON: {"summary": string, "lines": [{"lineNumber": number, "explanation": string}]}.',
     `StartLine: ${start}`,
   ].join('\n\n');
 
-  const dynamicMaxTokens = Math.min(384, Math.max(160, 100 + rawLines.length * 32));
+  const dynamicMaxTokens = Math.min(256, Math.max(96, 64 + activeLines.length * 22));
   const rawText = await callLocalAI(prompt, {
     endpoint: '/explain',
     code: numbered.slice(0, 6000),
@@ -246,10 +257,15 @@ export async function explainCodeSection({
     }
     const lines = rawLines.map((text, idx) => {
       const lineNumber = start + idx;
+      const fallback = !text.trim()
+        ? 'Blank line separating sections.'
+        : isTrivial(text)
+          ? 'Closes or opens a code block.'
+          : `Line ${lineNumber} in ${language}.`;
       return {
         lineNumber,
         code: text,
-        explanation: byNum.get(lineNumber) || `Line ${lineNumber} in ${language}.`,
+        explanation: byNum.get(lineNumber) || fallback,
       };
     });
     return {
