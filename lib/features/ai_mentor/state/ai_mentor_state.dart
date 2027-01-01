@@ -42,7 +42,8 @@ class AiMentorService {
     required String code,
     bool confirmSolution = false,
   }) async {
-    final auth = _ref.read(authProvider).value;
+    final auth =
+        _ref.read(authProvider).value ?? await _ref.read(authProvider.future);
     if (auth == null || !auth.isSignedIn || auth.token == null) {
       return const AiHintResult(
         level: 'hint',
@@ -75,7 +76,8 @@ class AiMentorService {
     required String code,
     required String language,
   }) async {
-    final auth = _ref.read(authProvider).value;
+    final auth =
+        _ref.read(authProvider).value ?? await _ref.read(authProvider.future);
     if (auth == null || !auth.isSignedIn || auth.token == null) {
       return const AiAnalysisResult(
         summary: 'Sign in on Profile to analyze code with CodeRecall AI.',

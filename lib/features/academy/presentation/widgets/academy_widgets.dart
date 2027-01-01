@@ -199,15 +199,19 @@ class AcademyCodeBlock extends StatelessWidget {
             ),
             child: Row(
               children: [
-                Text(
-                  '${language.toUpperCase()} • $title',
-                  style: AppTheme.codeStyle(
-                    fontSize: 11,
-                    color: AppDarkColors.accent,
-                    fontWeight: FontWeight.w700,
+                Expanded(
+                  child: Text(
+                    '${language.toUpperCase()} • $title',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTheme.codeStyle(
+                      fontSize: 11,
+                      color: AppDarkColors.accent,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
-                const Spacer(),
+                const SizedBox(width: 8),
                 InkWell(
                   onTap: () async {
                     await Clipboard.setData(ClipboardData(text: code));

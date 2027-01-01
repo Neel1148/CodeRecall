@@ -19,6 +19,7 @@ export const env = {
         })()
       : 'coderecall-dev-secret-change-me'),
   nodeEnv: process.env.NODE_ENV || 'development',
+  tunnelDiscoveryUrl: process.env.TUNNEL_DISCOVERY_URL || '',
   geminiApiKey: process.env.GEMINI_API_KEY || '',
   geminiModel: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
   aiProvider: (process.env.AI_PROVIDER || 'gemini').toLowerCase(),

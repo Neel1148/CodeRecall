@@ -1,0 +1,186 @@
+{
+  "base": [
+    {
+      "model": "base:Qwen/Qwen3-1.7B",
+      "category": "1_dart_explanation",
+      "prompt": "Explain null safety (? and ??) in Dart for a beginner.",
+      "response": "<think>\nOkay, the user wants me to explain null safety in Dart, specifically the ? and ?? operators, for beginners. Let me start by recalling what I know. Null safety is a feature introduced in Dart to handle the possibility of null values in the code. Before null safety, developers had to use null checks with if statements, which could lead to runtime errors if not handled properly.\n\nFirst, I should explain the basics of null safety. In Dart, variables can be null, and you have to check them before using them. For example, if you have a variable that might be null, you need to use ?. or ?? to safely access its value.\n\nWait, the ? operator is the safe access operator. It allows you to access a property or method of an object without having to check if the object is null. So, if you have a variable called 'user' and you do user.name, if user is null, it will throw an error. But with the ? operator, you can write user?.name, which is safe. But if the variable is null, it will",
+      "latency_sec": 17.68,
+      "vram_allocated_mb": 1295.4,
+      "ram_rss_mb": 3477.8
+    },
+    {
+      "model": "base:Qwen/Qwen3-1.7B",
+      "category": "2_flutter_widget",
+      "prompt": "When should I use StatelessWidget vs StatefulWidget in Flutter?",
+      "response": "<think>\nOkay, the user is asking when to use StatelessWidget vs StatefulWidget in Flutter. Let me think about this. I remember that in Flutter, these are two different types of widgets. \n\nFirst, I should explain the difference between them. StatelessWidget is used when the widget's UI doesn't change after the initial setup. So, if the widget's properties are fixed, like a button or a text field that doesn't change, you use StatelessWidget. For example, a simple button that doesn't have any state or dynamic data. \n\nOn the other hand, StatefulWidget is for widgets that have state. The UI can change over time, like a counter app where the number increments. The state is managed in the widget's build method, and the widget needs to rebuild when the state changes.\n\nI should give examples to make it clearer. Like, a StatelessWidget could be a simple button, and a StatefulWidget could be a counter. Also, mention that StatelessWidget is more efficient for static UIs, while StatefulWidget is better for dynamic UIs.\n\nWait, but what about lifecycle methods? Maybe the user is confused",
+      "latency_sec": 18.65,
+      "vram_allocated_mb": 1295.4,
+      "ram_rss_mb": 3477.8
+    },
+    {
+      "model": "base:Qwen/Qwen3-1.7B",
+      "category": "3_flutter_debug",
+      "prompt": "My Flutter counter is not increasing when I tap the button. What should I check?",
+      "response": "<think>\nOkay, the user is having an issue with their Flutter counter not increasing when they tap the button. Let me think about how to approach this.\n\nFirst, I need to consider the basic structure of a Flutter counter app. Typically, there's a counter widget, a button, and maybe a state management system. The user might be using a simple statefulWidget, like a Counter widget with a button that increments a state variable.\n\nLet me think about the possible issues. Maybe the button's onPressed isn't correctly updating the state. For example, the onPressed handler might not be properly updating the counter. Or maybe the state isn't being managed correctly. Also, the user might not be using the setState method correctly in the onPressed callback.\n\nAnother thing to check is the UI. Maybe the counter is not updating in the UI because the state isn't being synced. For instance, if the counter is stored in a variable, but the UI isn't rebuilding. That could happen if the widget isn't rebuilt after the state changes. So, the user might need to call setState() and then rebuild the",
+      "latency_sec": 17.21,
+      "vram_allocated_mb": 1295.4,
+      "ram_rss_mb": 3477.8
+    },
+    {
+      "model": "base:Qwen/Qwen3-1.7B",
+      "category": "4_js_explanation",
+      "prompt": "Explain async/await and Promises in JavaScript with a small example.",
+      "response": "<think>\nOkay, the user wants me to explain async/await and Promises in JavaScript with a small example. Let me start by recalling what I know.\n\nFirst, I know that Promises are objects that represent the eventual completion or failure of a task. They have states: pending, fulfilled, rejected. Then, async/await is a way to handle Promises in a more synchronous way. So, async functions can be awaited, which makes the code look like regular JavaScript.\n\nI should start with the basics. Maybe explain that async functions are declared with async, and they return a Promise. Then, using await pauses the function until the Promise is resolved. But I need to make sure the example is simple and clear.\n\nLet me think of a scenario. Maybe a simple async function that fetches data from an API. Like, a user wants to get some data, but it's async. So, the example could be something like fetching user data, then processing it.\n\nWait, but the user might not know the difference between Promises and async/await. So, I should explain",
+      "latency_sec": 15.9,
+      "vram_allocated_mb": 1295.4,
+      "ram_rss_mb": 3477.8
+    },
+    {
+      "model": "base:Qwen/Qwen3-1.7B",
+      "category": "5_react_component",
+      "prompt": "Create a simple React counter component using useState.",
+      "response": "<think>\nOkay, the user wants a simple React counter component using useState. Let me start by recalling how to do this. First, I need to set up a basic React component. The main components are the state and the UI.\n\nSo, the counter should have a value that changes when the user clicks a button. The useState hook is used for this. I'll need to import React and useState. Then, the component will have a state variable, maybe called count, initialized to 0.\n\nThe user interface should have a display for the count and a button to increment. The button's onClick handler will update the state. But wait, how to handle the state updates? The useState returns a value and a setter function. So, in the onClick handler, I can do setCount(count + 1). \n\nWait, but the initial value is 0. So the initial state is 0. Then, when the button is clicked, the count increases by 1. That's straightforward.\n\nLet me think about the structure. The component will be a function component, using the useState hook",
+      "latency_sec": 16.81,
+      "vram_allocated_mb": 1295.4,
+      "ram_rss_mb": 3477.8
+    },
+    {
+      "model": "base:Qwen/Qwen3-1.7B",
+      "category": "6_nodejs_debug",
+      "prompt": "Why is req.body undefined in my Express POST route?",
+      "response": "<think>\nOkay, the user is asking why `req.body` is undefined in their Express POST route. Let me think about this step by step.\n\nFirst, I remember that in Express, when you handle a POST request, the body is usually parsed from JSON or form data. If the user is using `req.body`, they might not have set up the body parser correctly. So the first thing to check is whether they're using `body-parser` or `express.json()`.\n\nIf they're using `body-parser`, they need to make sure they're importing it and using it correctly. For example, they might have `const bodyParser = require('body-parser');` and then `app.use(bodyParser.json());`. But maybe they forgot to add that, leading to `req.body` being undefined.\n\nAnother possibility is that the user is using `express.json()` but didn't call it, or called it but didn't pass the correct options. Also, sometimes the body is not parsed because the request doesn't have a JSON body. For example, if the user is sending form data, they",
+      "latency_sec": 16.04,
+      "vram_allocated_mb": 1295.4,
+      "ram_rss_mb": 3477.8
+    },
+    {
+      "model": "base:Qwen/Qwen3-1.7B",
+      "category": "7_mongodb_query",
+      "prompt": "How do Mongoose find() and indexes work together?",
+      "response": "<think>\nOkay, the user is asking how Mongoose's find() method works in conjunction with indexes. Let me start by recalling what I know about Mongoose and indexes.\n\nFirst, I remember that Mongoose is a MongoDB driver for JavaScript, used for modeling data. The find() method is used to query the database. Now, indexes are crucial for speeding up queries by allowing the database to quickly locate data without scanning the entire collection.\n\nSo, the user wants to know how these two work together. Maybe they're wondering if the find() method uses indexes automatically, or if they need to be created first. I should explain that indexes are used to optimize find() queries, but they need to be created before they can be used. Also, the query might use the index to filter data, like using a query with a field that's part of the index.\n\nWait, but how exactly does the find() method use indexes? For example, if a query has a field that's in an index, the database can use that index to quickly find the matching documents. But if the index isn",
+      "latency_sec": 16.95,
+      "vram_allocated_mb": 1295.4,
+      "ram_rss_mb": 3477.8
+    },
+    {
+      "model": "base:Qwen/Qwen3-1.7B",
+      "category": "8_coding_challenge",
+      "prompt": "Give me a beginner Dart coding challenge about reversing a list without giving the solution yet.",
+      "response": "<think>\nOkay, the user wants a beginner Dart challenge about reversing a list. Let me think about how to approach this. First, I need to make sure the challenge is simple enough for beginners. They should be able to understand the problem and think through the solution.\n\nSo, the task is to reverse a list. Let's think of the steps. The user probably knows basic list operations, but maybe not the reverse method. So, the challenge should involve creating a function that takes a list and returns the reversed version.\n\nWait, but how to do that without using built-in reverse functions? Because sometimes beginners might think of using the reverse() method, but maybe the challenge is to do it manually. Or maybe they can use it, but the challenge is to do it without using the built-in reverse function. Hmm, but the user said \"without giving the solution yet,\" so maybe they want the solution to be written, but the challenge is to think through it.\n\nAlternatively, maybe the challenge is to write a function that reverses the list, but the user wants to see the thinking process",
+      "latency_sec": 16.46,
+      "vram_allocated_mb": 1295.4,
+      "ram_rss_mb": 3477.9
+    },
+    {
+      "model": "base:Qwen/Qwen3-1.7B",
+      "category": "9_recall_question",
+      "prompt": "Ask me a 2-question recall quiz on Express middleware and JWT.",
+      "response": "<think>\nOkay, the user wants a two-question recall quiz on Express middleware and JWT. Let me start by recalling what I know.\n\nFirst, Express middleware. I remember that middleware functions are callbacks that run before a route handler. They can be used for things like logging, authentication, etc. So, the first question could be about what a middleware function does. Maybe something like, \"What is the purpose of a middleware function in Express?\" And the answer would be that they run before a route handler, can access the request and response objects, and are used for tasks like logging, authentication, etc.\n\nThen, the second question is about JWT. JWT stands for JSON Web Token. The user might be asking about how it works. Maybe a question like, \"What is the purpose of JWT in a web application?\" The answer would be that it's a token that contains claims about the user, like their identity, and is used for authentication without sending passwords over the wire.\n\nWait, but the user wants a recall quiz, so the questions should be straightforward. Let me make sure the questions",
+      "latency_sec": 17.74,
+      "vram_allocated_mb": 1295.4,
+      "ram_rss_mb": 3477.9
+    },
+    {
+      "model": "base:Qwen/Qwen3-1.7B",
+      "category": "10_hint_first",
+      "prompt": "I can't get my React useEffect to stop fetching in an infinite loop. Don't give me the full code yet.",
+      "response": "<think>\nOkay, the user is having trouble with an infinite loop in their React useEffect. Let me think about how to approach this.\n\nFirst, I should recall how useEffect works. The useEffect hook runs after the component mounts and can be used to perform side effects. But if they're getting an infinite loop, it's probably because the effect is being called repeatedly, maybe because the dependency array is not managed correctly.\n\nWait, the user mentioned an infinite loop. That could happen if the effect is triggered multiple times. For example, if they're using a dependency array that includes a value that changes, but the effect is not canceling itself. Like, if they're using a state variable that's changing, and the effect is not unsubscribing, leading to multiple calls.\n\nAnother possibility is that the effect is being called multiple times because the component is re-rendering. For instance, if the effect is using a state variable that's being updated in a way that causes the effect to run again. But how?\n\nLet me think of an example. Suppose they have a state that's being updated",
+      "latency_sec": 17.26,
+      "vram_allocated_mb": 1295.4,
+      "ram_rss_mb": 3477.9
+    }
+  ],
+  "finetuned": [
+    {
+      "model": "finetuned:coderecall-lora",
+      "category": "1_dart_explanation",
+      "prompt": "Explain null safety (? and ??) in Dart for a beginner.",
+      "response": "<think>\n\n</think>\n\n**Null safety** prevents your app from crashing when it tries to use a `null` value.\n\n- `?` says \"safe access\" \u2014 the variable can be `null` but won\u2019t throw an error.\n- `??` says \"fallback\" \u2014 if `left` is `null`, use `right`.\n\n```dart\nString name = null;\nString greeting = name ?? \"Guest\";\n```\n\n**Tip:** Use `?.` before accessing a variable that might be `null`.",
+      "latency_sec": 14.47,
+      "vram_allocated_mb": 1361.9,
+      "ram_rss_mb": 3485.5
+    },
+    {
+      "model": "finetuned:coderecall-lora",
+      "category": "2_flutter_widget",
+      "prompt": "When should I use StatelessWidget vs StatefulWidget in Flutter?",
+      "response": "<think>\n\n</think>\n\nUse `StatelessWidget` for:\n- **Simple UI** (e.g., buttons, text inputs, lists).\n- **UI that doesn\u2019t need state** (e.g., a card showing a user\u2019s name).\n- **UI that doesn\u2019t change** after the first render (e.g., a single-time prompt).\n\nUse `StatefulWidget` for:\n- **UI that changes** (e.g., a form that submits data).\n- **UI that needs to store data** (e.g., a counter that increments).\n- **UI that needs to rebuild** (e.g., a list that shows new data every time a button is pressed).",
+      "latency_sec": 18.23,
+      "vram_allocated_mb": 1361.9,
+      "ram_rss_mb": 3485.5
+    },
+    {
+      "model": "finetuned:coderecall-lora",
+      "category": "3_flutter_debug",
+      "prompt": "My Flutter counter is not increasing when I tap the button. What should I check?",
+      "response": "<think>\n\n</think>\n\nCheck the `onPressed` handler of your button:\n- Is it `onPressed: () => setState(() { count++; });`?  \n- Are you using `InkWell` or `ElevatedButton` correctly?  \n- Is `count` a `StatefulWidget`-managed variable?",
+      "latency_sec": 10.02,
+      "vram_allocated_mb": 1361.9,
+      "ram_rss_mb": 3485.5
+    },
+    {
+      "model": "finetuned:coderecall-lora",
+      "category": "4_js_explanation",
+      "prompt": "Explain async/await and Promises in JavaScript with a small example.",
+      "response": "<think>\n\n</think>\n\nJavaScript lets you write asynchronous code that looks like synchronous code\u2014like `fetch()` or `setTimeout()`\u2014but it's still asynchronous.\n\n`Promise` is a wrapper around a value that hasn't been resolved yet. `async/await` lets you write code that looks like synchronous code but doesn't block the event loop.\n\n```js\nasync function fetchPosts() {\n  try {\n    const response = await fetch('https://api.example.com/posts');\n    const data = await response.json();\n    return data;\n  } catch (error) {\n    console.error('Failed to fetch posts:', error);\n  }\n}\n```\n\nIf you use `await` on a `Promise`, you don't have to write `.then()` or `.catch()`\u2014the `await` handles it for you.",
+      "latency_sec": 23.42,
+      "vram_allocated_mb": 1361.9,
+      "ram_rss_mb": 3485.5
+    },
+    {
+      "model": "finetuned:coderecall-lora",
+      "category": "5_react_component",
+      "prompt": "Create a simple React counter component using useState.",
+      "response": "<think>\n\n</think>\n\n```jsx\nconst Counter = () => {\n  const [count, setCount] = useState(0);\n\n  return <button onClick={() => setCount(count + 1)}>{count}</button>;\n};\n```\n\n**Hint:** `useState` saves state between renders. What happens when you click again?",
+      "latency_sec": 9.71,
+      "vram_allocated_mb": 1361.9,
+      "ram_rss_mb": 3485.5
+    },
+    {
+      "model": "finetuned:coderecall-lora",
+      "category": "6_nodejs_debug",
+      "prompt": "Why is req.body undefined in my Express POST route?",
+      "response": "<think>\n\n</think>\n\nExpress requires a middleware `body-parser` to parse JSON or URL-encoded data. If you're using `req.body`, you're missing the `body-parser` middleware in your `server.js` or `app.js` file.\n\nAdd this at the top of your Express app:\n\n```js\nconst express = require('express');\nconst bodyParser = require('body-parser');\nconst app = express();\napp.use(bodyParser.json());\n```\n\nThis tells Express that any incoming JSON data should be parsed into `req.body`.",
+      "latency_sec": 15.07,
+      "vram_allocated_mb": 1361.9,
+      "ram_rss_mb": 3485.5
+    },
+    {
+      "model": "finetuned:coderecall-lora",
+      "category": "7_mongodb_query",
+      "prompt": "How do Mongoose find() and indexes work together?",
+      "response": "<think>\n\n</think>\n\nMongoose uses **indexes** to speed up queries that match a single field (like `email` or `username`). When you use `.find({ email: 'user@example.com' })`, Mongoose checks all documents in the collection and only returns those that match the index.\n\nIf you're using a **text index** on a `title` field, Mongoose will automatically search the entire text field when you do `.find({ title: 'a great story' })`.",
+      "latency_sec": 14.27,
+      "vram_allocated_mb": 1361.9,
+      "ram_rss_mb": 3485.5
+    },
+    {
+      "model": "finetuned:coderecall-lora",
+      "category": "8_coding_challenge",
+      "prompt": "Give me a beginner Dart coding challenge about reversing a list without giving the solution yet.",
+      "response": "<think>\n\n</think>\n\n**Goal:** Reverse a list of numbers using a **single line** of Dart code.\n\n**Hint:** Use a built-in Dart feature that only works with `List<T>` and not `Array<T>`.\n\n**Try this before looking at the solution:**\n```dart\nList<int> reversed = [1, 2, 3].reversed.toList(); // \u2705\n```",
+      "latency_sec": 10.96,
+      "vram_allocated_mb": 1361.9,
+      "ram_rss_mb": 3485.5
+    },
+    {
+      "model": "finetuned:coderecall-lora",
+      "category": "9_recall_question",
+      "prompt": "Ask me a 2-question recall quiz on Express middleware and JWT.",
+      "response": "<think>\n\n</think>\n\n**Quiz: Express Middleware & JWT**  \n**Recall 1:** Why is `next()` important in Express middleware?  \n**Recall 2:** What does `verify()` do in JWT middleware?",
+      "latency_sec": 6.21,
+      "vram_allocated_mb": 1361.9,
+      "ram_rss_mb": 3485.5
+    },
+    {
+      "model": "finetuned:coderecall-lora",
+      "category": "10_hint_first",
+      "prompt": "I can't get my React useEffect to stop fetching in an infinite loop. Don't give me the full code yet.",
+      "response": "<think>\n\n</think>\n\nReact's `useEffect` runs once per effect, but it's not enough to stop fetching when the component mounts and unmounts. Use `useEffect` with a `clear()` cleanup function:\n\n```jsx\nuseEffect(() => {\n  const timer = setTimeout(() => {\n    console.log('Fetching data...');\n  }, 1000);\n\n  return () => clearTimeout(timer);\n});\n```\n\nWhy do I get an error saying `clearTimeout is not a function`? Because `clearTimeout` is only available in React contexts like `useEffect` or `useInterval`.",
+      "latency_sec": 18.36,
+      "vram_allocated_mb": 1361.9,
+      "ram_rss_mb": 3485.5
+    }
+  ]
+}

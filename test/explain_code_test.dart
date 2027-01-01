@@ -141,14 +141,14 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Explained lines 1-2.'), findsOneWidget);
-    expect(find.byKey(const Key('explain-line-2')), findsOneWidget);
+    expect(find.byKey(const Key('explain-block-1-2')), findsOneWidget);
     expect(find.text('18 left today'), findsOneWidget);
 
-    // Tap line 2 and send follow-up
-    final line2 = find.byKey(const Key('explain-line-2'));
-    await tester.ensureVisible(line2);
+    // Tap code block 1-2 and send follow-up
+    final block12 = find.byKey(const Key('explain-block-1-2'));
+    await tester.ensureVisible(block12);
     await tester.pumpAndSettle();
-    await tester.tap(line2);
+    await tester.tap(block12);
     await tester.pumpAndSettle();
 
     final sendBtn = find.byKey(const Key('followup-send-btn'));
@@ -158,9 +158,13 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(
-      find.text('AI: Line 2: prints the value to console.'),
+      find.text('AI: Line 1: prints the value to console.'),
       findsOneWidget,
     );
+
+    // Close the floating popup before entering Practice Mode
+    await tester.tap(find.byKey(const Key('followup-close-btn')));
+    await tester.pumpAndSettle();
 
     // Enter Practice Mode ("Do you want to practice this code?")
     final practiceBtn = find.byKey(const Key('start-practice-btn'));
@@ -188,4 +192,134 @@ void main() {
     expect(savedProgress.dueOrWeakCards.length, 1);
     expect(savedProgress.dueOrWeakCards.first.topicId, 'explain-javascript');
   });
+
+  test('ExplainCodeService falls back to built-in explainer on 503', () async {
+    final container = ProviderContainer(
+      overrides: [
+        sessionStorageProvider.overrideWithValue(
+          _MemSessionStorage(
+            const AuthState(
+              baseUrl: 'http://127.0.0.1:4000',
+              token: 'jwt',
+              user: AuthUser(
+                id: '1',
+                email: 'a@b.com',
+                name: 'Dev',
+                onboarding: OnboardingProfile(),
+              ),
+            ),
+          ),
+        ),
+        apiClientProvider.overrideWithValue(_Down503ApiClient()),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await container.read(authProvider.future);
+    final res = await container.read(explainCodeServiceProvider).explainCode(
+          code: 'child: Icon(icon, size: 26),',
+          language: 'auto',
+        );
+    expect(res.lines.length, 1);
+    expect(res.lines.first.explanation, contains('Material icon'));
+  });
+
+  test('ExplainCodeService.askFollowUp throws on 503 instead of fabricating unrelated fallback text', () async {
+    final container = ProviderContainer(
+      overrides: [
+        sessionStorageProvider.overrideWithValue(
+          _MemSessionStorage(
+            const AuthState(
+              baseUrl: 'http://127.0.0.1:4000',
+              token: 'jwt',
+              user: AuthUser(
+                id: '1',
+                email: 'a@b.com',
+                name: 'Dev',
+                onboarding: OnboardingProfile(),
+              ),
+            ),
+          ),
+        ),
+        apiClientProvider.overrideWithValue(_Down503ApiClient()),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await container.read(authProvider.future);
+    expect(
+      () => container.read(explainCodeServiceProvider).askFollowUp(
+            code: "import 'package:flutter/material.dart';",
+            selectedCode: "import 'package:flutter/material.dart';",
+            language: 'dart',
+            question: "I don't understand",
+            conversationId: 'conv-1',
+            history: const [
+              AiConversationTurn(
+                role: 'assistant',
+                content: 'Imports load packages into the file.',
+              ),
+            ],
+          ),
+      throwsA(isA<ApiException>()),
+    );
+  });
+
+  test('ExplainCodeService.askFollowUp sends selectedCode, conversationId, and history', () async {
+    final fakeApi = _FakeExplainApiClient();
+    final container = ProviderContainer(
+      overrides: [
+        sessionStorageProvider.overrideWithValue(
+          _MemSessionStorage(
+            const AuthState(
+              baseUrl: 'http://127.0.0.1:4000',
+              token: 'jwt',
+              user: AuthUser(
+                id: '1',
+                email: 'a@b.com',
+                name: 'Dev',
+                onboarding: OnboardingProfile(),
+              ),
+            ),
+          ),
+        ),
+        apiClientProvider.overrideWithValue(fakeApi),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await container.read(authProvider.future);
+    await container.read(explainCodeServiceProvider).askFollowUp(
+          code: 'FULL FILE WITH SCAFFOLD',
+          selectedCode: "1: import 'package:flutter/material.dart';",
+          language: 'dart',
+          question: "I don't understand",
+          conversationId: 'conv-block-1',
+          history: const [
+            AiConversationTurn(role: 'user', content: 'Why is line 1 used?'),
+            AiConversationTurn(role: 'assistant', content: 'It imports packages.'),
+          ],
+        );
+
+    final call = fakeApi.calls.last;
+    expect(call.path, '/ai/followup');
+    expect(call.body?['selectedCode'], "1: import 'package:flutter/material.dart';");
+    expect(call.body?['code'], "1: import 'package:flutter/material.dart';");
+    expect(call.body?['conversationId'], 'conv-block-1');
+    expect((call.body?['history'] as List).length, 2);
+  });
+}
+
+class _Down503ApiClient extends ApiClient {
+  @override
+  Future<Map<String, dynamic>> request({
+    required String method,
+    required String baseUrl,
+    required String path,
+    String? token,
+    Map<String, dynamic>? body,
+    Duration timeout = const Duration(seconds: 150),
+  }) async {
+    throw const ApiException(503, 'Local AI server is unavailable');
+  }
 }

@@ -1,4 +1,4 @@
-"""Prepare, validate, and split the CodeRecall JSONL instruction dataset."""
+"""Prepare, validate, deduplicate, and split the CodeRecall JSONL instruction dataset."""
 
 from __future__ import annotations
 
@@ -6,6 +6,8 @@ import json
 import random
 from collections import Counter, defaultdict
 from pathlib import Path
+
+from validate_dataset import check_code_syntax
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 RAW_DIR = BASE_DIR / "dataset" / "raw"
@@ -44,17 +46,25 @@ def validate_record(record: dict, source_name: str, line_no: int) -> dict:
         )
 
     category = str(record.get("category") or "general").strip()
-    return {"category": category, "messages": cleaned_messages}
+    language = str(record.get("language") or "general").strip().lower()
+    return {
+        "category": category,
+        "language": language,
+        "code_example": str(record.get("code_example") or ""),
+        "messages": cleaned_messages,
+    }
 
 
-def load_raw_examples() -> list[dict]:
-    """Load, validate, and deduplicate all raw JSONL files."""
+def load_raw_examples() -> tuple[list[dict], dict[str, int]]:
+    """Load, validate, syntax-check, and deduplicate all raw JSONL files."""
     raw_files = sorted(RAW_DIR.glob("*.jsonl"))
     if not raw_files:
         raise FileNotFoundError(f"No .jsonl files found in {RAW_DIR}")
 
     seen_prompts: set[str] = set()
     examples: list[dict] = []
+    duplicates = 0
+    syntax_rejected = 0
 
     for path in raw_files:
         with path.open("r", encoding="utf-8") as fh:
@@ -66,26 +76,32 @@ def load_raw_examples() -> list[dict]:
                 validated = validate_record(record, path.name, line_no)
                 user_prompt = validated["messages"][1]["content"].lower()
                 if user_prompt in seen_prompts:
+                    duplicates += 1
                     continue
+                if validated["code_example"]:
+                    ok, _ = check_code_syntax(validated["code_example"], validated["language"])
+                    if not ok:
+                        syntax_rejected += 1
+                        continue
                 seen_prompts.add(user_prompt)
                 examples.append(validated)
 
-    return examples
+    return examples, {"duplicates_removed": duplicates, "syntax_rejected": syntax_rejected}
 
 
 def stratified_split(
     examples: list[dict],
     seed: int = 42,
 ) -> tuple[list[dict], list[dict], list[dict]]:
-    """Split examples deterministically into ~80% train, ~10% val, ~10% test."""
+    """Split examples deterministically into ~80% train, ~10% val, ~10% test with zero test leakage."""
     rng = random.Random(seed)
-    by_category: dict[str, list[dict]] = defaultdict(list)
+    by_bucket: dict[str, list[dict]] = defaultdict(list)
     for item in examples:
-        by_category[item["category"]].append(item)
+        by_bucket[f"{item['category']}::{item['language']}"].append(item)
 
     train, val, test = [], [], []
-    for cat in sorted(by_category):
-        bucket = by_category[cat]
+    for key in sorted(by_bucket):
+        bucket = by_bucket[key]
         rng.shuffle(bucket)
         n = len(bucket)
         if n >= 6:
@@ -102,6 +118,11 @@ def stratified_split(
         test.extend(bucket[n_val : n_val + n_test])
         train.extend(bucket[n_val + n_test :])
 
+    # Verify zero overlap between test prompts and train/val prompts
+    test_prompts = {item["messages"][1]["content"] for item in test}
+    train = [item for item in train if item["messages"][1]["content"] not in test_prompts]
+    val = [item for item in val if item["messages"][1]["content"] not in test_prompts]
+
     rng.shuffle(train)
     rng.shuffle(val)
     rng.shuffle(test)
@@ -117,7 +138,7 @@ def write_jsonl(path: Path, items: list[dict]) -> None:
 
 def main() -> None:
     PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
-    examples = load_raw_examples()
+    examples, quality_stats = load_raw_examples()
     train, val, test = stratified_split(examples)
 
     write_jsonl(DATASET_DIR / "train.jsonl", train)
@@ -131,7 +152,9 @@ def main() -> None:
             "validation": len(val),
             "test": len(test),
         },
+        "quality": quality_stats,
         "categories": dict(Counter(item["category"] for item in examples)),
+        "languages": dict(Counter(item["language"] for item in examples)),
     }
     stats_path = PROCESSED_DIR / "stats.json"
     stats_path.write_text(json.dumps(stats, indent=2) + "\n", encoding="utf-8")

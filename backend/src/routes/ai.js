@@ -44,6 +44,9 @@ async function handleAiRequest(req, res, endpoint, action) {
     if (err instanceof LocalAiUnavailableError) {
       return res.status(err.statusCode).json({ error: err.message });
     }
+    if (err && typeof err.statusCode === 'number' && err.statusCode >= 400 && err.statusCode < 600) {
+      return res.status(err.statusCode).json({ error: err.message || 'AI request failed.' });
+    }
     throw err;
   }
 }
@@ -164,21 +167,81 @@ export function createAiRouter(store) {
       return res.status(400).json({ error: 'Question is required' });
     }
     const code = String(req.body?.code || '');
+    const selectedCode = String(req.body?.selectedCode || '');
     const language = String(req.body?.language || 'auto').trim();
     const lineNumber =
       typeof req.body?.lineNumber === 'number' ? req.body.lineNumber : null;
     const lineCode = String(req.body?.lineCode || '');
+    const conversationId = String(req.body?.conversationId || '').trim();
+    const history = Array.isArray(req.body?.history) ? req.body.history : [];
 
     return handleAiRequest(req, res, '/ai/followup', () =>
       answerCodeFollowUp({
         code,
+        selectedCode,
         language,
         question,
         lineNumber,
         lineCode,
+        conversationId,
+        history,
       })
     );
   });
+
+  async function proxyPython(res, path, method = 'GET', body = undefined) {
+    const baseUrl = env.localAiUrl || 'http://127.0.0.1:8000';
+    try {
+      const response = await fetch(`${baseUrl}${path}`, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+        signal: AbortSignal.timeout(30000),
+      });
+      const data = await response.json().catch(() => ({}));
+      return res.status(response.status).json(data);
+    } catch (err) {
+      return res.status(503).json({
+        error: `Local AI server unavailable at ${baseUrl}: ${err?.message || 'connection failed'}`,
+      });
+    }
+  }
+
+  router.post('/verify-code', (req, res) =>
+    proxyPython(res, '/verify-code', 'POST', {
+      language: String(req.body?.language || 'javascript'),
+      code: String(req.body?.code || ''),
+      expected_output: req.body?.expectedOutput ?? null,
+      run_execution: req.body?.runExecution !== false,
+    })
+  );
+
+  router.post('/feedback/report', (req, res) =>
+    proxyPython(res, '/feedback/report', 'POST', {
+      user_id: String(req.user?.id || 'default-learner'),
+      question: String(req.body?.question || ''),
+      ai_response: String(req.body?.aiResponse || req.body?.ai_response || ''),
+      error_category: String(req.body?.errorCategory || 'inaccurate_explanation'),
+      language: String(req.body?.language || 'auto'),
+      topic: String(req.body?.topic || ''),
+      candidate_correction: String(req.body?.candidateCorrection || ''),
+    })
+  );
+
+  router.get('/feedback/list', (req, res) => {
+    const status = req.query.status ? `?status=${encodeURIComponent(String(req.query.status))}` : '';
+    return proxyPython(res, `/feedback/list${status}`, 'GET');
+  });
+
+  router.get('/training/status', (_req, res) => proxyPython(res, '/training/status', 'GET'));
+  router.post('/training/start', (_req, res) => proxyPython(res, '/training/start', 'POST', {}));
+  router.post('/training/stop', (_req, res) => proxyPython(res, '/training/stop', 'POST', {}));
+  router.post('/training/evaluate', (_req, res) => proxyPython(res, '/training/evaluate', 'POST', {}));
+  router.post('/training/switch-version', (req, res) =>
+    proxyPython(res, '/training/switch-version', 'POST', {
+      version: String(req.body?.version || ''),
+    })
+  );
 
   return router;
 }

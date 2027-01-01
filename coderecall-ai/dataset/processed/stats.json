@@ -1,9 +1,13 @@
 {
-  "total_examples": 69,
+  "total_examples": 1359,
   "splits": {
-    "train": 51,
-    "validation": 9,
-    "test": 9
+    "train": 1091,
+    "validation": 134,
+    "test": 134
+  },
+  "quality": {
+    "duplicates_removed": 0,
+    "syntax_rejected": 5
   },
   "categories": {
     "dart": 10,
@@ -13,6 +17,28 @@
     "nodejs_express": 7,
     "mongodb": 6,
     "coding_practice": 11,
-    "memory_recall": 6
+    "memory_recall": 6,
+    "concept_explanations": 152,
+    "code_understanding": 152,
+    "code_generation": 152,
+    "practical_exercises": 152,
+    "real_world_examples": 152,
+    "debugging": 134,
+    "error_correction": 134,
+    "step_by_step_tutorials": 144,
+    "programming_interviews": 92,
+    "advanced_programming": 26
+  },
+  "languages": {
+    "general": 69,
+    "java": 210,
+    "javascript": 174,
+    "html": 106,
+    "css": 112,
+    "react": 126,
+    "nodejs": 117,
+    "mongodb": 91,
+    "dart": 181,
+    "flutter": 173
   }
 }

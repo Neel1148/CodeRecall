@@ -34,6 +34,11 @@ class _LearnScreenState extends ConsumerState<LearnScreen> {
         title: const Text('Learn'),
         actions: [
           TextButton.icon(
+            onPressed: () => context.push(AppRoutes.hierarchicalTutor),
+            icon: const Icon(Icons.account_tree_rounded, size: 18),
+            label: const Text('AI Tutor'),
+          ),
+          TextButton.icon(
             onPressed: () => context.push(AppRoutes.allCourses),
             icon: const Icon(Icons.school_rounded, size: 18),
             label: const Text('Academy'),

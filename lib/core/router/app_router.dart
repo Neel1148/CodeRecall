@@ -6,10 +6,12 @@ import '../../features/academy/presentation/course_detail_screen.dart';
 import '../../features/academy/presentation/module_screen.dart';
 import '../../features/academy/presentation/practice_screen.dart';
 import '../../features/academy/presentation/quiz_screen.dart';
+import '../../features/ai_mentor/presentation/ai_chat_screen.dart';
 import '../../features/ai_mentor/presentation/explain_code_screen.dart';
 import '../../features/auth/presentation/auth_screen.dart';
 import '../../features/backend_sandbox/presentation/backend_sandbox_screen.dart';
 import '../../features/flutter_studio/presentation/flutter_studio_screen.dart';
+import '../../features/hierarchical_ai/presentation/hierarchical_tutor_screen.dart';
 import '../../features/home/presentation/home_screen.dart';
 import '../../features/learn/presentation/learn_screen.dart';
 import '../../features/learn/presentation/lesson_detail_screen.dart';
@@ -37,6 +39,7 @@ abstract final class AppRoutes {
   static const String createChallenge = '/create-challenge';
   static const String progressDashboard = '/progress-dashboard';
   static const String explainCode = '/explain-code';
+  static const String aiChat = '/ai-chat';
   static const String auth = '/auth';
   static const String onboarding = '/onboarding';
   static const String lesson = '/lesson';
@@ -49,6 +52,7 @@ abstract final class AppRoutes {
   static const String academyProgress = '/academy/progress';
   static const String flutterStudio = '/flutter-studio';
   static const String backendSandbox = '/backend-sandbox';
+  static const String hierarchicalTutor = '/hierarchical-tutor';
 }
 
 /// Central GoRouter configuration with a 5-tab StatefulShellRoute.
@@ -138,6 +142,20 @@ final GoRouter appRouter = GoRouter(
       builder: (context, state) => const ExplainCodeScreen(),
     ),
     GoRoute(
+      path: AppRoutes.aiChat,
+      builder: (context, state) {
+        final extra = state.extra is Map<String, dynamic>
+            ? state.extra as Map<String, dynamic>
+            : null;
+        return AiChatScreen(
+          initialTopic: extra?['topic'] as String?,
+          initialCode: extra?['code'] as String?,
+          initialLanguage: (extra?['language'] as String?) ?? 'auto',
+          initialPrompt: extra?['prompt'] as String?,
+        );
+      },
+    ),
+    GoRoute(
       path: AppRoutes.auth,
       builder: (context, state) => const AuthScreen(),
     ),
@@ -159,6 +177,10 @@ final GoRouter appRouter = GoRouter(
     GoRoute(
       path: AppRoutes.backendSandbox,
       builder: (context, state) => const BackendSandboxScreen(),
+    ),
+    GoRoute(
+      path: AppRoutes.hierarchicalTutor,
+      builder: (context, state) => const HierarchicalTutorScreen(),
     ),
     GoRoute(
       path: AppRoutes.allCourses,

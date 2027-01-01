@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import sys
 from pathlib import Path
 
@@ -180,6 +181,17 @@ def main() -> None:
     metrics_path = Path(cfg.output_dir) / "training_metrics.json"
     metrics_path.write_text(json.dumps(metrics_payload, indent=2) + "\n", encoding="utf-8")
     logger.info("Saved training metrics to %s", metrics_path)
+
+    from version_manager import AdapterVersionManager
+
+    version_tag = os.getenv("ADAPTER_VERSION", "v2-hierarchical")
+    version_dir = AdapterVersionManager(Path(cfg.output_dir)).register_version(
+        version_tag=version_tag,
+        base_model=cfg.base_model_id,
+        train_examples=len(train_ds),
+        eval_metrics=val_metrics,
+    )
+    logger.info("Registered adapter version %s at %s", version_tag, version_dir)
 
 
 if __name__ == "__main__":

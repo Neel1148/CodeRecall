@@ -1,0 +1,24 @@
+{
+  "default-learner": {
+    "java.classes_objects.object_creation": {
+      "user_id": "undefined",
+      "concept_id": "java.classes_objects.object_creation",
+      "mastery_score": 0,
+      "is_mastered": false,
+      "correct_attempts": 0,
+      "incorrect_attempts": 0,
+      "total_attempts": 0,
+      "explained_count": 2
+    },
+    "java.fundamentals.main_method": {
+      "user_id": "undefined",
+      "concept_id": "java.fundamentals.main_method",
+      "mastery_score": 1,
+      "is_mastered": true,
+      "correct_attempts": 2,
+      "incorrect_attempts": 0,
+      "total_attempts": 2,
+      "explained_count": 0
+    }
+  }
+}

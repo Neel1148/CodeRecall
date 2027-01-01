@@ -1,4 +1,15 @@
 import { env } from '../config/env.js';
+import {
+  buildFollowUpUserPrompt,
+  classifyUserIntent,
+  createConversationId,
+  detectQuestionLanguage,
+  getPreviousAssistantMessage,
+  logAiEvent,
+  normalizeHistory,
+  shouldAttachCodeContext,
+  validateAiResponse,
+} from './aiConversation.js';
 
 export class LocalAiUnavailableError extends Error {
   constructor(message, statusCode = 503) {
@@ -32,7 +43,13 @@ export async function callLocalAI(
     mode = undefined,
     topic = '',
     confirmSolution = false,
-    maxNewTokens = 384,
+    useRag = true,
+    maxNewTokens = 768,
+    history = [],
+    intent = undefined,
+    ragQuery = undefined,
+    conversationId = undefined,
+    temperature = undefined,
   } = {}
 ) {
   const baseUrl = env.localAiUrl || 'http://127.0.0.1:8000';
@@ -51,7 +68,13 @@ export async function callLocalAI(
         mode,
         topic,
         confirm_solution: confirmSolution,
+        use_rag: useRag,
         max_new_tokens: maxNewTokens,
+        history,
+        intent,
+        rag_query: ragQuery,
+        conversation_id: conversationId,
+        temperature,
       }),
       signal: AbortSignal.timeout(120000),
     });
@@ -243,6 +266,7 @@ export async function explainCodeSection({
     code: numbered.slice(0, 6000),
     language,
     mode: 'explain',
+    useRag: false,
     maxNewTokens: dynamicMaxTokens,
   });
 
@@ -289,28 +313,148 @@ export async function explainCodeSection({
 }
 
 export async function answerCodeFollowUp({
-  code,
+  code = '',
+  selectedCode = '',
   language = 'auto',
   question,
   lineNumber = null,
   lineCode = '',
+  conversationId = '',
+  history = [],
 }) {
-  const prompt = [
-    'Answer a learner follow-up question about their code in simple English (2-4 sentences).',
-    lineNumber ? `Focused line ${lineNumber}: ${lineCode}` : '',
-    `Question: ${question}`,
-  ]
-    .filter(Boolean)
-    .join('\n\n');
+  const convId = conversationId || createConversationId();
+  const normalizedHistory = normalizeHistory(history, question, 8);
+  const previousAssistant = getPreviousAssistantMessage(normalizedHistory);
 
-  const answer = await callLocalAI(prompt, {
-    endpoint: '/explain',
-    code: String(code || '').slice(0, 4000),
-    language,
-    mode: 'explain',
+  // Prefer explicitly selected block code over entire file to avoid unrelated context bleed
+  const effectiveCode = String(selectedCode || lineCode || code || '').trim();
+  const intent = classifyUserIntent(question, {
+    hasCode: Boolean(effectiveCode),
+    hasHistory: normalizedHistory.length > 0,
+    currentLanguage: language,
   });
 
-  return { answer, source: 'local' };
+  const attachCode = shouldAttachCodeContext(intent, question, Boolean(effectiveCode));
+  const codeForPrompt = attachCode ? effectiveCode.slice(0, 2500) : '';
+  const detectedLang = intent === 'new_topic' ? (detectQuestionLanguage(question) || 'auto') : (language || 'auto');
+
+  const prompt = buildFollowUpUserPrompt({
+    intent,
+    question,
+    language: detectedLang,
+    code: codeForPrompt,
+    lineNumber: attachCode ? lineNumber : null,
+    lineCode: attachCode && lineCode ? lineCode.slice(0, 2500) : '',
+    previousAssistant,
+  });
+
+  const mode = ['clarify_confusion', 'simplify'].includes(intent) ? 'clarify' : 'followup';
+  const useRag = intent === 'new_topic';
+
+  logAiEvent('followup_request', {
+    provider: 'local',
+    model: 'coderecall-qwen3',
+    conversationId: convId,
+    intent,
+    mode,
+    language: detectedLang,
+    historyCount: normalizedHistory.length,
+    attachCode,
+    codeChars: codeForPrompt.length,
+    useRag,
+    question,
+  });
+
+  let answer = await callLocalAI(prompt, {
+    endpoint: '/generate',
+    code: codeForPrompt,
+    language: detectedLang,
+    mode,
+    intent,
+    useRag,
+    ragQuery: useRag ? question : undefined,
+    history: normalizedHistory,
+    conversationId: convId,
+    maxNewTokens: ['clarify_confusion', 'simplify', 'why'].includes(intent) ? 320 : 512,
+    temperature: ['clarify_confusion', 'simplify', 'recheck'].includes(intent) ? 0.2 : 0.3,
+  });
+
+  let validation = validateAiResponse(answer, {
+    intent,
+    history: normalizedHistory,
+    code: codeForPrompt,
+    question,
+  });
+
+  if (!validation.ok) {
+    logAiEvent('followup_validation_failed', {
+      provider: 'local',
+      conversationId: convId,
+      intent,
+      errors: validation.errors,
+      attempt: 1,
+    });
+
+    // Retry once with strict, non-RAG clarifying prompt & lower temperature
+    const strictPrompt = [
+      `IMPORTANT: Your previous draft was rejected (${validation.errors.join(', ')}).`,
+      'Stay 100% focused on the user\'s latest question and the exact code/conversation provided.',
+      'Do NOT output Material Design, Scaffold, AppBar, Card, or unrelated tutorials unless they appear in the supplied code.',
+      prompt,
+    ].join('\n\n');
+
+    answer = await callLocalAI(strictPrompt, {
+      endpoint: '/generate',
+      code: codeForPrompt,
+      language: detectedLang,
+      mode: 'clarify',
+      intent,
+      useRag: false,
+      history: normalizedHistory.slice(-4),
+      conversationId: convId,
+      maxNewTokens: 280,
+      temperature: 0.15,
+    });
+
+    validation = validateAiResponse(answer, {
+      intent,
+      history: normalizedHistory,
+      code: codeForPrompt,
+      question,
+    });
+
+    if (!validation.ok) {
+      logAiEvent('followup_validation_failed', {
+        provider: 'local',
+        conversationId: convId,
+        intent,
+        errors: validation.errors,
+        attempt: 2,
+      });
+      throw new LocalAiUnavailableError(
+        `AI generated an invalid or off-topic response (${validation.errors.join(', ')}). Please retry or rephrase your question.`,
+        502
+      );
+    }
+  }
+
+  logAiEvent('followup_response', {
+    provider: 'local',
+    model: 'coderecall-qwen3',
+    conversationId: convId,
+    intent,
+    validationOk: validation.ok,
+    warnings: validation.warnings,
+    responseChars: answer.length,
+  });
+
+  return {
+    answer,
+    source: 'local',
+    conversationId: convId,
+    intent,
+    validation,
+  };
 }
 
 export async function generateChapterChallenge({

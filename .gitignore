@@ -49,5 +49,6 @@ app.*.map.json
 
 # Node backend
 backend/node_modules/
+backend/.pinggy_key*
 **/.env
 .env

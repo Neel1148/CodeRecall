@@ -1,0 +1,17 @@
+{
+  "base_model_id": "Qwen/Qwen3-1.7B",
+  "train_metrics": {
+    "train_runtime": 5850.3411,
+    "train_samples_per_second": 0.246,
+    "train_steps_per_second": 0.031,
+    "total_flos": 3745564620668928.0,
+    "train_loss": 0.7346373624271817
+  },
+  "validation_metrics": {
+    "eval_loss": 0.41202253103256226,
+    "eval_runtime": 113.123,
+    "eval_samples_per_second": 1.185,
+    "eval_steps_per_second": 1.185
+  },
+  "max_vram_allocated_mb": 3746.52
+}

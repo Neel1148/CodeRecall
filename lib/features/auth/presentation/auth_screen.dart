@@ -2,11 +2,12 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../../core/network/api_client.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../shared/widgets/app_card.dart';
 import '../state/auth_state.dart';
 
-/// Sign In / Register screen with configurable backend URL and offline mode.
+/// Sign In / Register screen with automatic backend discovery (no URL exposed to users).
 class AuthScreen extends ConsumerStatefulWidget {
   const AuthScreen({super.key});
 
@@ -18,7 +19,6 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
   final _nameController = TextEditingController();
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
-  final _urlController = TextEditingController();
 
   bool _isRegister = false;
   bool _loading = false;
@@ -27,16 +27,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
   @override
   void initState() {
     super.initState();
-    final auth = ref.read(authProvider).value;
-    _urlController.text = auth?.baseUrl ?? 'http://10.0.2.2:4000';
-    _autoRefreshTunnel();
-  }
-
-  Future<void> _autoRefreshTunnel() async {
-    final discovered = await ref.read(authProvider.notifier).refreshTunnelUrl();
-    if (discovered != null && mounted) {
-      setState(() => _urlController.text = discovered);
-    }
+    ref.read(authProvider.notifier).resolveReachableBaseUrl();
   }
 
   @override
@@ -44,7 +35,6 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
     _nameController.dispose();
     _emailController.dispose();
     _passwordController.dispose();
-    _urlController.dispose();
     super.dispose();
   }
 
@@ -62,24 +52,27 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
           name: _nameController.text.trim().isEmpty
               ? 'Developer'
               : _nameController.text.trim(),
-          baseUrl: _urlController.text.trim(),
         );
       } else {
         await notifier.login(
           email: _emailController.text.trim(),
           password: _passwordController.text,
-          baseUrl: _urlController.text.trim(),
         );
       }
       if (mounted) context.pop();
-    } on SocketException catch (e) {
+    } on ApiException catch (e) {
       if (mounted) {
-        final url = _urlController.text.trim();
-        final isEmulatorHost = url.contains('10.0.2.2');
         setState(() {
-          _error = isEmulatorHost
-              ? 'Timed out connecting to 10.0.2.2:4000 (emulator-only address). On a physical phone, enter your PC LAN IP (e.g. http://192.168.x.x:4000) or use "adb reverse tcp:4000 tcp:4000" with http://localhost:4000, and ensure the backend is running.'
-              : 'Cannot reach $url (${e.message}). Check that the backend is running and your phone is on the same Wi-Fi (or using adb reverse).';
+          _error = (e.statusCode == 503 || e.statusCode == 504)
+              ? 'Unable to connect to the server right now. Check your internet or USB connection and ensure the backend service is running.'
+              : e.message;
+        });
+      }
+    } on SocketException {
+      if (mounted) {
+        setState(() {
+          _error =
+              'Unable to connect to the server right now. Check your internet connection and try again.';
         });
       }
     } catch (e) {
@@ -120,38 +113,6 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                   obscureText: true,
                   decoration: const InputDecoration(labelText: 'Password'),
                 ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _urlController,
-                  decoration: const InputDecoration(
-                    labelText: 'Backend URL',
-                    helperText:
-                        'Emulator: 10.0.2.2:4000 | USB adb: localhost:4000 | Wi-Fi: LAN IP',
-                    helperStyle: TextStyle(color: AppColors.muted),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    ActionChip(
-                      label: const Text('Emulator'),
-                      onPressed: () => setState(
-                        () => _urlController.text = 'http://10.0.2.2:4000',
-                      ),
-                    ),
-                    ActionChip(
-                      label: const Text('USB (localhost)'),
-                      onPressed: () => setState(
-                        () => _urlController.text = 'http://localhost:4000',
-                      ),
-                    ),
-                    ActionChip(
-                      label: const Text('Auto-detect Pinggy'),
-                      onPressed: _autoRefreshTunnel,
-                    ),
-                  ],
-                ),
                 if (_error != null) ...[
                   const SizedBox(height: 12),
                   Text(
@@ -165,12 +126,17 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                   child: Text(
                     _loading
                         ? 'Please wait...'
-                        : (_isRegister ? 'Register' : 'Sign In'),
+                        : (_isRegister ? 'Create Account' : 'Sign In'),
                   ),
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 10),
                 TextButton(
-                  onPressed: () => setState(() => _isRegister = !_isRegister),
+                  onPressed: _loading
+                      ? null
+                      : () => setState(() {
+                          _isRegister = !_isRegister;
+                          _error = null;
+                        }),
                   child: Text(
                     _isRegister
                         ? 'Already have an account? Sign In'

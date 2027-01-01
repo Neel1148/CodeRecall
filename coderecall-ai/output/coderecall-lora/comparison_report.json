@@ -1,0 +1,47 @@
+{
+  "benchmark_size": 12,
+  "A_original_qwen3": {
+    "technical_accuracy": 0.9722,
+    "code_correctness": 0.8333,
+    "explanation_quality": 0.7708,
+    "prerequisite_awareness": 0.2917,
+    "retrieval_accuracy": 0.0,
+    "hallucination_rate": 0.0138,
+    "response_relevance": 0.8716,
+    "overall_score": 0.7853,
+    "elapsed_sec": 228.48
+  },
+  "C_qwen3_with_rag": {
+    "technical_accuracy": 1.0,
+    "code_correctness": 0.9167,
+    "explanation_quality": 0.6042,
+    "prerequisite_awareness": 0.625,
+    "retrieval_accuracy": 0.2117,
+    "hallucination_rate": 0.0,
+    "response_relevance": 0.8021,
+    "overall_score": 0.8243,
+    "elapsed_sec": 236.94
+  },
+  "B_finetuned_qwen3": {
+    "technical_accuracy": 0.6597,
+    "code_correctness": 1.0,
+    "explanation_quality": 0.4167,
+    "prerequisite_awareness": 0.4167,
+    "retrieval_accuracy": 0.0,
+    "hallucination_rate": 0.1703,
+    "response_relevance": 0.5381,
+    "overall_score": 0.6475,
+    "elapsed_sec": 148.22
+  },
+  "D_finetuned_qwen3_with_rag": {
+    "technical_accuracy": 0.5001,
+    "code_correctness": 1.0,
+    "explanation_quality": 0.5833,
+    "prerequisite_awareness": 0.9167,
+    "retrieval_accuracy": 0.2117,
+    "hallucination_rate": 0.2498,
+    "response_relevance": 0.5418,
+    "overall_score": 0.7087,
+    "elapsed_sec": 151.07
+  }
+}

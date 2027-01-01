@@ -36,6 +36,9 @@ class ModelManager:
         self.tokenizer: Optional[AutoTokenizer] = None
         self.model = None
         self.adapter_loaded: bool = False
+        self.use_lora_adapter: bool = (
+            os.getenv("USE_LORA_ADAPTER", "false").strip().lower() in ("1", "true", "yes")
+        )
         self.device_label: str = "unloaded"
 
     def load(self) -> None:
@@ -76,22 +79,34 @@ class ModelManager:
             self.device_label = "cpu"
 
         adapter_cfg = self.adapter_dir / "adapter_config.json"
-        if adapter_cfg.exists():
-            logger.info("Loading LoRA adapter from %s", self.adapter_dir)
+        if self.use_lora_adapter and adapter_cfg.exists():
+            logger.info("Loading LoRA adapter from %s (USE_LORA_ADAPTER=true)", self.adapter_dir)
             self.model = PeftModel.from_pretrained(base_model, str(self.adapter_dir))
             self.adapter_loaded = True
         else:
-            logger.warning(
-                "LoRA adapter not found at %s; running base model only.",
-                self.adapter_dir,
-            )
+            if adapter_cfg.exists():
+                logger.info(
+                    "Skipping LoRA adapter at %s (USE_LORA_ADAPTER=false); using base %s for higher accuracy and lower hallucination.",
+                    self.adapter_dir,
+                    self.base_model_id,
+                )
+            else:
+                logger.warning(
+                    "LoRA adapter not found at %s; running base model only.",
+                    self.adapter_dir,
+                )
             self.model = base_model
             self.adapter_loaded = False
 
         self.model.eval()
         logger.info("Model ready on %s (adapter_loaded=%s)", self.device_label, self.adapter_loaded)
 
-    def _generate_sync(self, messages: list[dict[str, str]], max_new_tokens: int) -> tuple[str, int]:
+    def _generate_sync(
+        self,
+        messages: list[dict[str, str]],
+        max_new_tokens: int,
+        temperature: float = 0.35,
+    ) -> tuple[str, int]:
         if self.model is None or self.tokenizer is None:
             raise RuntimeError("Model is not loaded yet.")
 
@@ -103,27 +118,37 @@ class ModelManager:
         )
         inputs = self.tokenizer(prompt_text, return_tensors="pt").to(self.model.device)
         t0 = time.perf_counter()
+        gen_kwargs = dict(
+            max_new_tokens=max_new_tokens,
+            repetition_penalty=1.1,
+            pad_token_id=self.tokenizer.eos_token_id,
+        )
+        if temperature <= 0.0:
+            gen_kwargs["do_sample"] = False
+        else:
+            gen_kwargs["do_sample"] = True
+            gen_kwargs["temperature"] = temperature
+            gen_kwargs["top_p"] = 0.9
+
         with torch.no_grad():
-            outputs = self.model.generate(
-                **inputs,
-                max_new_tokens=max_new_tokens,
-                do_sample=True,
-                temperature=0.4,
-                top_p=0.9,
-                pad_token_id=self.tokenizer.eos_token_id,
-            )
+            outputs = self.model.generate(**inputs, **gen_kwargs)
         latency_ms = int((time.perf_counter() - t0) * 1000)
         generated_ids = outputs[0][inputs["input_ids"].shape[1] :]
         text = self.tokenizer.decode(generated_ids, skip_special_tokens=True).strip()
         text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
         return text, latency_ms
 
-    async def generate(self, messages: list[dict[str, str]], max_new_tokens: int) -> tuple[str, int]:
+    async def generate(
+        self,
+        messages: list[dict[str, str]],
+        max_new_tokens: int,
+        temperature: float = 0.35,
+    ) -> tuple[str, int]:
         """Run bounded-concurrency generation with timeout and OOM recovery."""
         async with self.semaphore:
             try:
                 return await asyncio.wait_for(
-                    asyncio.to_thread(self._generate_sync, messages, max_new_tokens),
+                    asyncio.to_thread(self._generate_sync, messages, max_new_tokens, temperature),
                     timeout=self.timeout_sec,
                 )
             except torch.cuda.OutOfMemoryError as exc:

@@ -7,6 +7,7 @@
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
     "tunnel": "node scripts/start-pinggy.mjs",
+    "mobile": "node scripts/start-mobile.mjs",
     "test": "node --test test/*.test.js"
   },
   "dependencies": {

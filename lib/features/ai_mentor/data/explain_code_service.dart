@@ -1,5 +1,16 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/network/api_client.dart';
 import '../../auth/state/auth_state.dart';
+
+class AiConversationTurn {
+  const AiConversationTurn({required this.role, required this.content});
+
+  final String role; // 'user' | 'assistant'
+  final String content;
+
+  Map<String, String> toJson() => {'role': role, 'content': content};
+}
 
 class ExplainedLine {
   const ExplainedLine({
@@ -11,6 +22,107 @@ class ExplainedLine {
   final int lineNumber;
   final String code;
   final String explanation;
+}
+
+class ExplainedBlock {
+  const ExplainedBlock({
+    required this.startLine,
+    required this.endLine,
+    required this.title,
+    required this.code,
+    required this.explanation,
+  });
+
+  final int startLine;
+  final int endLine;
+  final String title;
+  final String code;
+  final String explanation;
+}
+
+/// Groups individual explained lines into logical multi-line code blocks
+/// (e.g. imports block, brace-delimited blocks, or contiguous statement groups).
+List<ExplainedBlock> groupLinesIntoBlocks(List<ExplainedLine> lines) {
+  if (lines.isEmpty) return const [];
+  final blocks = <ExplainedBlock>[];
+  var current = <ExplainedLine>[];
+  var braceDepth = 0;
+  var inImports = false;
+
+  void flush() {
+    if (current.isEmpty) return;
+    final start = current.first.lineNumber;
+    final end = current.last.lineNumber;
+    final firstTrim = current.first.code.trim();
+    final isImportBlock = current.every(
+      (l) =>
+          l.code.trim().startsWith('import ') ||
+          l.code.trim().startsWith('export ') ||
+          l.code.trim().isEmpty,
+    );
+    final title = isImportBlock
+        ? 'Imports & Dependencies'
+        : firstTrim.startsWith('class ')
+            ? 'Class Definition'
+            : (firstTrim.contains('Widget build') || firstTrim.startsWith('return '))
+                ? 'UI / Return Block'
+                : 'Code Block';
+
+    final meaningfulNotes = current
+        .map((l) => l.explanation.trim())
+        .where((e) => e.isNotEmpty && !RegExp(r'^Line \d+ in ').hasMatch(e))
+        .toSet()
+        .toList();
+
+    final summary = meaningfulNotes.isNotEmpty
+        ? meaningfulNotes.join(' ')
+        : isImportBlock
+            ? 'Brings in required packages and modules used by this file.'
+            : 'Executes this logical block of statements.';
+
+    blocks.add(
+      ExplainedBlock(
+        startLine: start,
+        endLine: end,
+        title: title,
+        code: current.map((l) => '${l.lineNumber}: ${l.code}').join('\n'),
+        explanation: summary,
+      ),
+    );
+    current = [];
+  }
+
+  for (final line in lines) {
+    final trimmed = line.code.trim();
+    final isImport = trimmed.startsWith('import ') || trimmed.startsWith('export ');
+
+    if (current.isNotEmpty && inImports && !isImport && trimmed.isNotEmpty) {
+      flush();
+      inImports = false;
+    }
+
+    if (trimmed.isEmpty && braceDepth == 0) {
+      flush();
+      inImports = false;
+      continue;
+    }
+
+    if (current.isEmpty) {
+      inImports = isImport;
+    }
+    current.add(line);
+
+    for (final ch in trimmed.split('')) {
+      if (ch == '{') braceDepth++;
+      if (ch == '}' && braceDepth > 0) braceDepth--;
+    }
+
+    if (!inImports && braceDepth == 0 && current.length >= 6) {
+      flush();
+    }
+  }
+  flush();
+  return blocks;
 }
 
 class ExplainCodeResult {
@@ -225,54 +337,84 @@ class ExplainCodeService {
 
     // Send the entire snippet in a single /ai/explain request so explaining a
     // long file only consumes 1 daily AI quota unit instead of 1 per 25 lines.
-    final res = await _ref.read(apiClientProvider).request(
-      method: 'POST',
-      baseUrl: auth.baseUrl,
-      path: '/ai/explain',
-      token: auth.token,
-      body: {
-        'code': code,
-        'language': resolvedLang,
-        'startLine': 1,
-      },
-    );
-
-    final summaries = <String>[];
-    final summary = (res['summary'] as String?)?.trim() ?? '';
-    if (summary.isNotEmpty) summaries.add(summary);
-    final remaining = res['remaining'] as int?;
-
-    final allLines = <ExplainedLine>[];
-    final rawLines = (res['lines'] as List<dynamic>?) ?? const [];
-    for (final item in rawLines) {
-      final m = item as Map<String, dynamic>;
-      allLines.add(
-        ExplainedLine(
-          lineNumber: (m['lineNumber'] as int?) ?? 1,
-          code: (m['code'] as String?) ?? '',
-          explanation: (m['explanation'] as String?) ?? '',
-        ),
+    try {
+      final res = await _ref.read(apiClientProvider).request(
+        method: 'POST',
+        baseUrl: auth.baseUrl,
+        path: '/ai/explain',
+        token: auth.token,
+        body: {
+          'code': code,
+          'language': resolvedLang,
+          'startLine': 1,
+        },
       );
-    }
 
-    return ExplainCodeResult(
-      language: resolvedLang,
-      summaries: summaries,
-      lines: allLines,
-      remaining: remaining,
-    );
+      final summaries = <String>[];
+      final summary = (res['summary'] as String?)?.trim() ?? '';
+      if (summary.isNotEmpty) summaries.add(summary);
+      final remaining = res['remaining'] as int?;
+
+      final allLines = <ExplainedLine>[];
+      final rawLines = (res['lines'] as List<dynamic>?) ?? const [];
+      for (final item in rawLines) {
+        final m = item as Map<String, dynamic>;
+        allLines.add(
+          ExplainedLine(
+            lineNumber: (m['lineNumber'] as int?) ?? 1,
+            code: (m['code'] as String?) ?? '',
+            explanation: (m['explanation'] as String?) ?? '',
+          ),
+        );
+      }
+
+      return ExplainCodeResult(
+        language: resolvedLang,
+        summaries: summaries,
+        lines: allLines,
+        remaining: remaining,
+      );
+    } on ApiException catch (e) {
+      if (e.statusCode == 503 || e.statusCode == 504) {
+        return _fallbackExplain(code: code, language: resolvedLang);
+      }
+      rethrow;
+    }
   }
 
-  Future<({String answer, int? remaining})> askFollowUp({
+  Future<({String answer, int? remaining, String? intent, String? source})>
+      askFollowUp({
     required String code,
+    String? selectedCode,
     required String language,
     required String question,
     int? lineNumber,
     String? lineCode,
+    String? conversationId,
+    List<AiConversationTurn> history = const [],
   }) async {
     final auth = _ref.read(authProvider).value;
     if (auth == null || !auth.isSignedIn || auth.token == null) {
       throw StateError('Sign in on Profile to ask follow-up questions.');
+    }
+
+    final cleanHistory = history
+        .where((t) =>
+            (t.role == 'user' || t.role == 'assistant') &&
+            t.content.trim().isNotEmpty)
+        .map((t) => t.toJson())
+        .toList();
+
+    final effectiveSelected = (selectedCode ?? '').trim();
+    if (kDebugMode) {
+      debugPrint(
+        '[CodeRecall AI] followup request '
+        'conv=${conversationId ?? "new"} lang=$language '
+        'history=${cleanHistory.length} '
+        'selectedChars=${effectiveSelected.length} '
+        'line=${lineNumber ?? "-"} '
+        'q="${question.replaceAll('\n', ' ').trim()}"',
+      );
     }
 
     final res = await _ref.read(apiClientProvider).request(
@@ -281,17 +423,117 @@ class ExplainCodeService {
       path: '/ai/followup',
       token: auth.token,
       body: {
-        'code': code,
+        'code': effectiveSelected.isNotEmpty ? effectiveSelected : code,
+        if (effectiveSelected.isNotEmpty) 'selectedCode': effectiveSelected,
         'language': language,
         'question': question,
         'lineNumber': ?lineNumber,
         'lineCode': ?lineCode,
+        if (conversationId != null && conversationId.isNotEmpty)
+          'conversationId': conversationId,
+        if (cleanHistory.isNotEmpty) 'history': cleanHistory,
       },
     );
 
+    final answer = (res['answer'] as String?)?.trim() ?? '';
+    if (answer.isEmpty) {
+      throw const ApiException(
+        502,
+        'AI returned an empty response. Please retry.',
+      );
+    }
+
+    final intent = res['intent'] as String?;
+    final source = res['source'] as String?;
+    if (kDebugMode) {
+      debugPrint(
+        '[CodeRecall AI] followup response '
+        'conv=${conversationId ?? "new"} source=${source ?? "?"} '
+        'intent=${intent ?? "?"} chars=${answer.length}',
+      );
+    }
+
     return (
-      answer: (res['answer'] as String?) ?? '',
+      answer: answer,
       remaining: res['remaining'] as int?,
+      intent: intent,
+      source: source,
     );
+  }
+
+  ExplainCodeResult _fallbackExplain({
+    required String code,
+    required String language,
+  }) {
+    final rawLines = code.split('\n');
+    final explained = <ExplainedLine>[];
+    for (var i = 0; i < rawLines.length; i++) {
+      explained.add(
+        ExplainedLine(
+          lineNumber: i + 1,
+          code: rawLines[i],
+          explanation: _describeLine(rawLines[i], language),
+        ),
+      );
+    }
+    return ExplainCodeResult(
+      language: language,
+      summaries: [
+        'Line-by-line explanation ($language, ${rawLines.length} lines) — generated with built-in analyzer while local AI server is offline.',
+      ],
+      lines: explained,
+      remaining: null,
+    );
+  }
+
+  String _describeLine(String line, String language) {
+    final t = line.trim();
+    if (t.isEmpty) return 'Blank spacing line for readability.';
+    if (t.startsWith('//') || t.startsWith('#') || t.startsWith('<!--')) {
+      return 'Comment explaining the code for developers; ignored at runtime.';
+    }
+    if (t == '}' || t == '};' || t == ');' || t == ']') {
+      return 'Closes the current code block, widget, or argument list.';
+    }
+    if (t.startsWith('import ')) {
+      return 'Imports external module/package symbols into this file.';
+    }
+    if (t.contains('Icon(')) {
+      return 'Renders a Material icon widget with the specified icon, color, or size.';
+    }
+    if (t.contains('child:')) {
+      return 'Passes a single nested child widget into the parent widget.';
+    }
+    if (t.contains('children:')) {
+      return 'Provides a list of child widgets laid out by the parent.';
+    }
+    if (t.contains('Text(')) {
+      return 'Displays styled text on screen.';
+    }
+    if (t.contains('setState(')) {
+      return 'Updates widget state and schedules a UI rebuild.';
+    }
+    if (t.contains('class ')) {
+      return 'Declares a class blueprint defining properties and methods.';
+    }
+    if (t.contains('Widget build(')) {
+      return 'Builds and returns the widget tree for this UI component.';
+    }
+    if (t.contains('const ') || t.contains('final ') || t.contains('let ') || t.contains('var ')) {
+      return 'Declares a variable binding to store a value or reference.';
+    }
+    if (t.contains('function ') || t.contains('=>')) {
+      return 'Defines a reusable function or arrow callback.';
+    }
+    if (t.contains('async') || t.contains('await')) {
+      return 'Handles asynchronous operations without blocking execution.';
+    }
+    if (t.contains('console.log') || t.contains('print(')) {
+      return 'Outputs a value to the console for inspection or debugging.';
+    }
+    if (t.startsWith('<') && t.endsWith('>')) {
+      return 'HTML/JSX markup element defining page structure.';
+    }
+    return 'Executes a $language statement or configuration expression.';
   }
 }

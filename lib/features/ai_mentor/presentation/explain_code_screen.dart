@@ -2,17 +2,170 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../core/router/app_router.dart';
-import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
-import '../../../shared/widgets/app_card.dart';
 import '../../auth/state/auth_state.dart';
 import '../../progress/state/progress_state.dart';
 import '../data/explain_code_service.dart';
+import 'widgets/ai_chatbox.dart';
 
 class _ChatMessage {
   const _ChatMessage({required this.isUser, required this.text});
   final bool isUser;
   final String text;
+}
+
+/// Renders text with `**bold**` markdown converted to real bold spans
+/// (removing all `*` stars) and styles questions distinctly from answers.
+Widget _buildCleanRichText(
+  String rawText, {
+  Color? textColor,
+  bool isQuestion = false,
+  double fontSize = 13,
+}) {
+  final baseStyle = TextStyle(
+    fontFamily: AppTheme.uiFont,
+    fontSize: fontSize,
+    color: textColor ?? const Color(0xFF111111),
+    fontWeight: isQuestion ? FontWeight.w700 : FontWeight.w400,
+    height: 1.45,
+  );
+  final boldStyle = baseStyle.copyWith(fontWeight: FontWeight.w700);
+
+  final spans = <TextSpan>[];
+  final boldPattern = RegExp(r'\*\*(.+?)\*\*');
+  var lastEnd = 0;
+
+  for (final match in boldPattern.allMatches(rawText)) {
+    if (match.start > lastEnd) {
+      final plain = rawText.substring(lastEnd, match.start).replaceAll('*', '');
+      if (plain.isNotEmpty) {
+        spans.add(TextSpan(text: plain, style: baseStyle));
+      }
+    }
+    final boldText = (match.group(1) ?? '').replaceAll('*', '');
+    if (boldText.isNotEmpty) {
+      spans.add(TextSpan(text: boldText, style: boldStyle));
+    }
+    lastEnd = match.end;
+  }
+
+  if (lastEnd < rawText.length) {
+    final tail = rawText.substring(lastEnd).replaceAll('*', '');
+    if (tail.isNotEmpty) {
+      spans.add(TextSpan(text: tail, style: baseStyle));
+    }
+  }
+
+  if (spans.isEmpty) {
+    return Text(rawText.replaceAll('*', ''), style: baseStyle);
+  }
+  return Text.rich(TextSpan(children: spans));
+}
+
+Widget _themedCard(
+  AiChatPalette p, {
+  Key? key,
+  required Widget child,
+  Color? borderColor,
+  VoidCallback? onTap,
+  EdgeInsetsGeometry padding = const EdgeInsets.all(14),
+}) {
+  final box = Container(
+    key: key,
+    padding: padding,
+    decoration: BoxDecoration(
+      color: p.card,
+      borderRadius: BorderRadius.circular(p.cardRadius),
+      border: Border.all(
+        color: borderColor ?? p.border,
+        width: p.borderWidth,
+      ),
+      boxShadow: p.smallShadow,
+    ),
+    child: child,
+  );
+  if (onTap == null) return box;
+  return Material(
+    color: Colors.transparent,
+    child: InkWell(
+      borderRadius: BorderRadius.circular(p.cardRadius),
+      onTap: onTap,
+      child: box,
+    ),
+  );
+}
+
+Widget _buildFollowUpBubble(
+  AiChatPalette p,
+  _ChatMessage m, {
+  String fallbackLanguage = 'code',
+}) {
+  final raw = '${m.isUser ? "You" : "AI"}: ${m.text}';
+  final fenceRegex = RegExp(r'```([a-zA-Z0-9_+-]*)\n?([\s\S]*?)```');
+  final segments = <({bool isCode, String lang, String content})>[];
+  var lastEnd = 0;
+
+  for (final match in fenceRegex.allMatches(raw)) {
+    if (match.start > lastEnd) {
+      final prose = raw.substring(lastEnd, match.start).trim();
+      if (prose.isNotEmpty) {
+        segments.add((isCode: false, lang: '', content: prose));
+      }
+    }
+    final lang = (match.group(1) ?? '').trim();
+    final code = (match.group(2) ?? '').trimRight();
+    if (code.isNotEmpty) {
+      segments.add((
+        isCode: true,
+        lang: lang.isEmpty ? fallbackLanguage : lang,
+        content: code,
+      ));
+    }
+    lastEnd = match.end;
+  }
+  if (lastEnd < raw.length) {
+    final tail = raw.substring(lastEnd).trim();
+    if (tail.isNotEmpty) {
+      segments.add((isCode: false, lang: '', content: tail));
+    }
+  }
+  if (segments.isEmpty) {
+    segments.add((isCode: false, lang: '', content: raw));
+  }
+
+  return Align(
+    alignment: m.isUser ? Alignment.centerRight : Alignment.centerLeft,
+    child: Container(
+      constraints: const BoxConstraints(maxWidth: 540),
+      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
+      decoration: m.isUser ? p.userBubbleDecoration : p.aiBubbleDecoration(),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (var i = 0; i < segments.length; i++) ...[
+            if (segments[i].isCode)
+              Padding(
+                padding: EdgeInsets.only(
+                  top: i == 0 ? 0 : 8,
+                  bottom: i == segments.length - 1 ? 0 : 8,
+                ),
+                child: AiChatCodeBlock(
+                  language: segments[i].lang,
+                  code: segments[i].content,
+                ),
+              )
+            else
+              _buildCleanRichText(
+                segments[i].content,
+                textColor: m.isUser ? p.userBubbleText : p.text,
+                isQuestion: m.isUser,
+                fontSize: 12.5,
+              ),
+          ],
+        ],
+      ),
+    ),
+  );
 }
 
 /// "Explain my code" chat screen with sectioned line-by-line explanations,
@@ -46,7 +199,15 @@ class _ExplainCodeScreenState extends ConsumerState<ExplainCodeScreen> {
 
   ExplainCodeResult? _result;
   ExplainedLine? _focusedLine;
+  String? _activeBlockKey;
+  final Map<String, List<_ChatMessage>> _blockFollowUps = {};
+  final Map<String, String> _blockConversationIds = {};
   final List<_ChatMessage> _followUps = [];
+  final Set<String> _askedBlockKeys = {};
+  String? _modalError;
+  String? _lastFailedQuestion;
+  int _followUpRequestSeq = 0;
+  final ScrollController _modalScrollController = ScrollController();
 
   // Practice mode state (hidden original code)
   bool _practiceActive = false;
@@ -63,10 +224,29 @@ class _ExplainCodeScreenState extends ConsumerState<ExplainCodeScreen> {
     _codeController.dispose();
     _followUpController.dispose();
     _rewriteController.dispose();
+    _modalScrollController.dispose();
     for (final c in _blankControllers) {
       c.dispose();
     }
     super.dispose();
+  }
+
+  List<_ChatMessage> _activeMessages() {
+    final key = _activeBlockKey;
+    if (key == null) return _followUps;
+    return _blockFollowUps.putIfAbsent(key, () => []);
+  }
+
+  void _scrollModalToBottom() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_modalScrollController.hasClients) {
+        _modalScrollController.animateTo(
+          _modalScrollController.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOut,
+        );
+      }
+    });
   }
 
   Future<void> _explainCode() async {
@@ -81,7 +261,13 @@ class _ExplainCodeScreenState extends ConsumerState<ExplainCodeScreen> {
       _error = null;
       _result = null;
       _focusedLine = null;
+      _activeBlockKey = null;
+      _blockFollowUps.clear();
+      _blockConversationIds.clear();
       _followUps.clear();
+      _askedBlockKeys.clear();
+      _modalError = null;
+      _lastFailedQuestion = null;
       _practiceActive = false;
     });
 
@@ -103,37 +289,280 @@ class _ExplainCodeScreenState extends ConsumerState<ExplainCodeScreen> {
     }
   }
 
-  Future<void> _sendFollowUp() async {
-    final question = _followUpController.text.trim();
+  Future<void> _sendFollowUp([
+    StateSetter? modalSetState,
+    String? retryQuestion,
+  ]) async {
+    final question = (retryQuestion ?? _followUpController.text).trim();
     final res = _result;
     if (question.isEmpty || res == null || _loading) return;
 
+    final blockKey = _activeBlockKey;
+    final thread = _activeMessages();
+    final conversationId = blockKey != null
+        ? _blockConversationIds.putIfAbsent(
+            blockKey,
+            () => 'explain-$blockKey-${DateTime.now().millisecondsSinceEpoch}',
+          )
+        : 'explain-global-${DateTime.now().millisecondsSinceEpoch}';
+
+    // Build chronological history for this block (seed with the block's explanation if empty)
+    final historyTurns = <AiConversationTurn>[];
+    if (thread.isEmpty && (_focusedLine?.explanation.trim().isNotEmpty ?? false)) {
+      historyTurns.add(
+        AiConversationTurn(
+          role: 'assistant',
+          content: _focusedLine!.explanation.trim(),
+        ),
+      );
+    } else {
+      for (final msg in thread) {
+        historyTurns.add(
+          AiConversationTurn(
+            role: msg.isUser ? 'user' : 'assistant',
+            content: msg.text,
+          ),
+        );
+      }
+    }
+
+    final requestId = ++_followUpRequestSeq;
     setState(() {
-      _followUps.add(_ChatMessage(isUser: true, text: question));
-      _followUpController.clear();
+      if (retryQuestion == null) {
+        thread.add(_ChatMessage(isUser: true, text: question));
+        _followUps.add(_ChatMessage(isUser: true, text: question));
+        _followUpController.clear();
+      }
       _loading = true;
       _error = null;
+      _modalError = null;
+      _lastFailedQuestion = null;
     });
+    modalSetState?.call(() {});
+    _scrollModalToBottom();
 
     try {
+      final selectedBlockCode = _focusedLine?.code.trim() ?? '';
       final reply = await ref.read(explainCodeServiceProvider).askFollowUp(
-        code: _codeController.text,
+        code: selectedBlockCode.isNotEmpty
+            ? selectedBlockCode
+            : _codeController.text,
+        selectedCode: selectedBlockCode.isNotEmpty ? selectedBlockCode : null,
         language: res.language,
         question: question,
         lineNumber: _focusedLine?.lineNumber,
         lineCode: _focusedLine?.code,
+        conversationId: conversationId,
+        history: historyTurns,
       );
-      if (!mounted) return;
+      if (!mounted || requestId != _followUpRequestSeq) return;
+      var cleanedAnswer = reply.answer.trim();
+      final qClean = question.replaceAll('*', '').trim().toLowerCase();
+      final firstNewline = cleanedAnswer.indexOf('\n');
+      if (firstNewline > 0) {
+        final firstLine =
+            cleanedAnswer.substring(0, firstNewline).replaceAll('*', '').trim().toLowerCase();
+        if (firstLine == qClean ||
+            (firstLine.endsWith('?') && qClean.endsWith(firstLine))) {
+          cleanedAnswer = cleanedAnswer.substring(firstNewline + 1).trim();
+        }
+      }
       setState(() {
-        _followUps.add(_ChatMessage(isUser: false, text: reply.answer));
+        final aiMsg = _ChatMessage(isUser: false, text: cleanedAnswer);
+        thread.add(aiMsg);
+        _followUps.add(aiMsg);
         _remaining = reply.remaining ?? _remaining;
       });
+      modalSetState?.call(() {});
+      _scrollModalToBottom();
     } catch (e) {
-      if (!mounted) return;
-      setState(() => _error = e.toString());
+      if (!mounted || requestId != _followUpRequestSeq) return;
+      setState(() {
+        _modalError = '$e';
+        _lastFailedQuestion = question;
+      });
+      modalSetState?.call(() {});
+      _scrollModalToBottom();
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && requestId == _followUpRequestSeq) {
+        setState(() => _loading = false);
+        modalSetState?.call(() {});
+      }
     }
+  }
+
+  void _openAskBlockPopup(ExplainedBlock block) {
+    final blockKey = '${block.startLine}-${block.endLine}';
+    setState(() {
+      _activeBlockKey = blockKey;
+      _modalError = null;
+      _lastFailedQuestion = null;
+      _focusedLine = ExplainedLine(
+        lineNumber: block.startLine,
+        code: block.code,
+        explanation: block.explanation,
+      );
+      _blockFollowUps.putIfAbsent(blockKey, () => []);
+    });
+    if (_askedBlockKeys.add(blockKey)) {
+      _followUpController.text =
+          'Lines ${block.startLine}-${block.endLine} (${block.title}): Why is this block used?';
+    } else {
+      _followUpController.clear();
+    }
+
+    final p = AiChatPalette.of(context);
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: p.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(p.isDark ? 20 : 12),
+        ),
+        side: BorderSide(color: p.border, width: p.borderWidth),
+      ),
+      builder: (sheetCtx) {
+        return StatefulBuilder(
+          builder: (ctx, modalSetState) {
+            final modalP = AiChatPalette.of(ctx);
+            final blockMessages = _blockFollowUps[blockKey] ?? const [];
+            return SafeArea(
+              child: Padding(
+                padding: EdgeInsets.only(
+                  bottom: MediaQuery.of(ctx).viewInsets.bottom,
+                ),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: MediaQuery.sizeOf(ctx).height * 0.78,
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
+                        child: Row(
+                          children: [
+                            const AiAvatarBadge(size: 28),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                'Ask about Lines ${block.startLine}-${block.endLine} • ${block.title}',
+                                style: TextStyle(
+                                  fontFamily: AppTheme.uiFont,
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: modalP.text,
+                                ),
+                              ),
+                            ),
+                            IconButton(
+                              key: const Key('followup-close-btn'),
+                              icon: Icon(
+                                Icons.close_rounded,
+                                size: 20,
+                                color: modalP.muted,
+                              ),
+                              onPressed: () => Navigator.of(sheetCtx).pop(),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxHeight: 120),
+                          child: SingleChildScrollView(
+                            child: AiChatCodeBlock(
+                              language: _result?.language ?? 'code',
+                              code: block.code,
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (blockMessages.isNotEmpty || _loading || _modalError != null) ...[
+                        const SizedBox(height: 10),
+                        Flexible(
+                          child: ListView.separated(
+                            controller: _modalScrollController,
+                            shrinkWrap: true,
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
+                            itemCount: blockMessages.length +
+                                (_loading ? 1 : 0) +
+                                (_modalError != null ? 1 : 0),
+                            separatorBuilder: (_, _) => const SizedBox(height: 8),
+                            itemBuilder: (_, idx) {
+                              if (idx < blockMessages.length) {
+                                return _buildFollowUpBubble(
+                                  modalP,
+                                  blockMessages[idx],
+                                  fallbackLanguage: _result?.language ?? 'code',
+                                );
+                              }
+                              if (_loading && idx == blockMessages.length) {
+                                return const AiTypingBubble(
+                                  label: 'Answering follow-up...',
+                                );
+                              }
+                              return _themedCard(
+                                modalP,
+                                borderColor: modalP.error,
+                                padding: const EdgeInsets.all(10),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      Icons.error_outline_rounded,
+                                      size: 18,
+                                      color: modalP.error,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        _modalError ?? 'Failed to get AI response.',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: modalP.error,
+                                        ),
+                                      ),
+                                    ),
+                                    if (_lastFailedQuestion != null)
+                                      TextButton(
+                                        onPressed: _loading
+                                            ? null
+                                            : () => _sendFollowUp(
+                                                  modalSetState,
+                                                  _lastFailedQuestion,
+                                                ),
+                                        child: const Text('Retry'),
+                                      ),
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 8),
+                      AiChatComposer(
+                        controller: _followUpController,
+                        inputKey: const Key('followup-input'),
+                        sendButtonKey: const Key('followup-send-btn'),
+                        autofocus: true,
+                        isLoading: _loading,
+                        hintText:
+                            'Ask why Lines ${block.startLine}-${block.endLine} are used...',
+                        onSend: () => _sendFollowUp(modalSetState),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
   }
 
   void _enterPracticeMode() {
@@ -218,6 +647,7 @@ class _ExplainCodeScreenState extends ConsumerState<ExplainCodeScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final p = AiChatPalette.of(context);
     final auth = ref.watch(authProvider).value;
     final isSignedIn = auth != null && auth.isSignedIn;
 
@@ -231,7 +661,7 @@ class _ExplainCodeScreenState extends ConsumerState<ExplainCodeScreen> {
               child: Center(
                 child: Text(
                   '$_remaining left today',
-                  style: const TextStyle(fontSize: 11.5, color: AppColors.muted),
+                  style: TextStyle(fontSize: 11.5, color: p.muted),
                 ),
               ),
             ),
@@ -241,19 +671,20 @@ class _ExplainCodeScreenState extends ConsumerState<ExplainCodeScreen> {
         padding: const EdgeInsets.all(16),
         children: [
           // Secret / password warning banner
-          AppCard(
-            borderColor: AppColors.error.withValues(alpha: 0.6),
-            child: const Row(
+          _themedCard(
+            p,
+            borderColor: p.error.withValues(alpha: 0.6),
+            child: Row(
               children: [
-                Icon(Icons.security_rounded, color: AppColors.error, size: 20),
-                SizedBox(width: 10),
+                Icon(Icons.security_rounded, color: p.error, size: 20),
+                const SizedBox(width: 10),
                 Expanded(
                   child: Text(
                     'Do not paste passwords, API keys, or secrets.',
                     style: TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w700,
-                      color: AppColors.text,
+                      color: p.text,
                     ),
                   ),
                 ),
@@ -263,13 +694,14 @@ class _ExplainCodeScreenState extends ConsumerState<ExplainCodeScreen> {
           const SizedBox(height: 12),
 
           if (!isSignedIn) ...[
-            AppCard(
+            _themedCard(
+              p,
               child: Row(
                 children: [
-                  const Expanded(
+                  Expanded(
                     child: Text(
                       'Sign in to use the backend Gemini AI explanation chat.',
-                      style: TextStyle(fontSize: 13, color: AppColors.text),
+                      style: TextStyle(fontSize: 13, color: p.text),
                     ),
                   ),
                   ElevatedButton(
@@ -283,53 +715,61 @@ class _ExplainCodeScreenState extends ConsumerState<ExplainCodeScreen> {
           ],
 
           if (!_practiceActive) ...[
-            _buildInputSection(isSignedIn),
+            _buildInputSection(p, isSignedIn),
             if (_error != null) ...[
               const SizedBox(height: 12),
-              AppCard(
-                borderColor: AppColors.error,
+              _themedCard(
+                p,
+                borderColor: p.error,
                 child: Text(
                   _error!,
-                  style: const TextStyle(color: AppColors.error, fontSize: 12.5),
+                  style: TextStyle(color: p.error, fontSize: 12.5),
                 ),
               ),
             ],
             if (_result != null) ...[
               const SizedBox(height: 16),
-              _buildExplanationChat(_result!),
+              _buildExplanationChat(p, _result!),
             ],
           ] else
-            _buildPracticeView(),
+            _buildPracticeView(p),
         ],
       ),
     );
   }
 
-  Widget _buildInputSection(bool isSignedIn) {
-    return AppCard(
+  Widget _buildInputSection(AiChatPalette p, bool isSignedIn) {
+    return _themedCard(
+      p,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              const Text(
+              Text(
                 'LANGUAGE',
                 style: TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.w700,
                   letterSpacing: 1.0,
-                  color: AppColors.muted,
+                  color: p.muted,
                 ),
               ),
               const Spacer(),
               DropdownButton<String>(
                 key: const Key('explain-language-picker'),
                 value: _selectedLanguage,
+                dropdownColor: p.card,
+                style: TextStyle(
+                  fontFamily: AppTheme.uiFont,
+                  fontSize: 13,
+                  color: p.text,
+                ),
                 items: _languages
                     .map(
                       (l) => DropdownMenuItem(
                         value: l.id,
-                        child: Text(l.label, style: const TextStyle(fontSize: 13)),
+                        child: Text(l.label, style: TextStyle(fontSize: 13, color: p.text)),
                       ),
                     )
                     .toList(),
@@ -344,7 +784,7 @@ class _ExplainCodeScreenState extends ConsumerState<ExplainCodeScreen> {
             key: const Key('explain-code-input'),
             controller: _codeController,
             maxLines: 6,
-            style: AppTheme.codeStyle(fontSize: 12, color: AppColors.text),
+            style: AppTheme.codeStyle(fontSize: 12, color: p.text),
             decoration: const InputDecoration(
               hintText: 'Paste code here to get a line-by-line explanation...',
               border: OutlineInputBorder(),
@@ -357,10 +797,13 @@ class _ExplainCodeScreenState extends ConsumerState<ExplainCodeScreen> {
               key: const Key('explain-submit-btn'),
               onPressed: _loading || !isSignedIn ? null : _explainCode,
               icon: _loading
-                  ? const SizedBox(
+                  ? SizedBox(
                       width: 16,
                       height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: p.onPrimary,
+                      ),
                     )
                   : const Icon(Icons.auto_awesome_rounded, size: 18),
               label: Text(_loading ? 'Explaining...' : 'Explain Code'),
@@ -371,68 +814,73 @@ class _ExplainCodeScreenState extends ConsumerState<ExplainCodeScreen> {
     );
   }
 
-  Widget _buildExplanationChat(ExplainCodeResult res) {
+  Widget _buildExplanationChat(AiChatPalette p, ExplainCodeResult res) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        AppCard(
+        _themedCard(
+          p,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
                 'SUMMARY (${res.language.toUpperCase()})',
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.w700,
                   letterSpacing: 1.0,
-                  color: AppColors.secondary,
+                  color: p.secondary,
                 ),
               ),
               const SizedBox(height: 6),
-              Text(
+              _buildCleanRichText(
                 res.summaries.join(' '),
-                style: const TextStyle(fontSize: 13.5, color: AppColors.text),
+                textColor: p.text,
+                fontSize: 13.5,
               ),
             ],
           ),
         ),
         const SizedBox(height: 12),
-        const Text(
-          'LINE-BY-LINE (TAP A LINE TO ASK ABOUT IT)',
+        Text(
+          'CODE BLOCKS (TAP A BLOCK TO ASK WHY IT IS USED)',
           style: TextStyle(
             fontSize: 11,
             fontWeight: FontWeight.w700,
             letterSpacing: 1.0,
-            color: AppColors.muted,
+            color: p.muted,
           ),
         ),
         const SizedBox(height: 8),
-        ...res.lines.map((line) {
-          final isFocused = _focusedLine?.lineNumber == line.lineNumber;
+        ...groupLinesIntoBlocks(res.lines).map((block) {
+          final isFocused = _focusedLine?.lineNumber == block.startLine;
           return Padding(
             padding: const EdgeInsets.only(bottom: 8),
-            child: AppCard(
-              key: Key('explain-line-${line.lineNumber}'),
-              borderColor: isFocused ? AppColors.accent : AppColors.border,
-              onTap: () {
-                setState(() => _focusedLine = line);
-                _followUpController.text =
-                    'Line ${line.lineNumber}: Why does this work this way?';
-              },
+            child: _themedCard(
+              p,
+              key: Key('explain-block-${block.startLine}-${block.endLine}'),
+              borderColor: isFocused ? p.primary : p.border,
+              onTap: () => _openAskBlockPopup(block),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    '${line.lineNumber}: ${line.code}',
-                    style: AppTheme.codeStyle(
-                      fontSize: 11.5,
-                      color: AppColors.accent,
+                    'Lines ${block.startLine}-${block.endLine} • ${block.title}',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: p.text,
                     ),
                   ),
-                  const SizedBox(height: 4),
+                  const SizedBox(height: 6),
+                  AiChatCodeBlock(
+                    language: res.language,
+                    code: block.code,
+                  ),
+                  const SizedBox(height: 6),
                   Text(
-                    line.explanation,
-                    style: const TextStyle(fontSize: 13, color: AppColors.text),
+                    block.explanation,
+                    style: TextStyle(fontSize: 13, color: p.text),
                   ),
                 ],
               ),
@@ -444,51 +892,29 @@ class _ExplainCodeScreenState extends ConsumerState<ExplainCodeScreen> {
           ..._followUps.map(
             (m) => Padding(
               padding: const EdgeInsets.only(bottom: 8),
-              child: AppCard(
-                borderColor: m.isUser ? AppColors.secondary : AppColors.border,
-                child: Text(
-                  '${m.isUser ? "You" : "AI"}: ${m.text}',
-                  style: const TextStyle(fontSize: 13, color: AppColors.text),
+              child: AiChatBubble(
+                entry: AiChatEntry(
+                  isUser: m.isUser,
+                  tag: 'Follow-up',
+                  text: m.text,
                 ),
               ),
             ),
           ),
         ],
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            Expanded(
-              child: TextField(
-                key: const Key('followup-input'),
-                controller: _followUpController,
-                decoration: InputDecoration(
-                  hintText: _focusedLine != null
-                      ? 'Ask about line ${_focusedLine!.lineNumber}...'
-                      : 'Ask a follow-up question...',
-                  border: const OutlineInputBorder(),
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            IconButton.filled(
-              key: const Key('followup-send-btn'),
-              onPressed: _loading ? null : _sendFollowUp,
-              icon: const Icon(Icons.send_rounded),
-            ),
-          ],
-        ),
         const SizedBox(height: 16),
-        AppCard(
-          borderColor: AppColors.accent,
+        _themedCard(
+          p,
+          borderColor: p.primary,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
+              Text(
                 'Do you want to practice this code?',
                 style: TextStyle(
                   fontSize: 14.5,
                   fontWeight: FontWeight.w700,
-                  color: AppColors.text,
+                  color: p.text,
                 ),
               ),
               const SizedBox(height: 8),
@@ -507,20 +933,20 @@ class _ExplainCodeScreenState extends ConsumerState<ExplainCodeScreen> {
     );
   }
 
-  Widget _buildPracticeView() {
+  Widget _buildPracticeView(AiChatPalette p) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
           children: [
-            const Expanded(
+            Expanded(
               child: Text(
                 'PRACTICE MODE (ORIGINAL HIDDEN)',
                 style: TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.w700,
                   letterSpacing: 1.0,
-                  color: AppColors.secondary,
+                  color: p.secondary,
                 ),
               ),
             ),
@@ -547,13 +973,14 @@ class _ExplainCodeScreenState extends ConsumerState<ExplainCodeScreen> {
         ),
         const SizedBox(height: 12),
         if (_practiceMode == PracticeMode.blanks && _blankExercise != null)
-          AppCard(
+          _themedCard(
+            p,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
                   _blankExercise!.maskedLines.join('\n'),
-                  style: AppTheme.codeStyle(fontSize: 12, color: AppColors.text),
+                  style: AppTheme.codeStyle(fontSize: 12, color: p.text),
                 ),
                 const SizedBox(height: 12),
                 ...List.generate(_blankControllers.length, (i) {
@@ -562,6 +989,7 @@ class _ExplainCodeScreenState extends ConsumerState<ExplainCodeScreen> {
                     child: TextField(
                       key: Key('blank-input-$i'),
                       controller: _blankControllers[i],
+                      style: TextStyle(color: p.text),
                       decoration: InputDecoration(
                         labelText: 'Blank ${i + 1}',
                         border: const OutlineInputBorder(),
@@ -573,14 +1001,15 @@ class _ExplainCodeScreenState extends ConsumerState<ExplainCodeScreen> {
             ),
           )
         else if (_practiceMode == PracticeMode.ordering)
-          AppCard(
+          _themedCard(
+            p,
             child: Column(
               children: List.generate(_orderingLines.length, (i) {
                 return ListTile(
                   dense: true,
                   title: Text(
                     _orderingLines[i],
-                    style: AppTheme.codeStyle(fontSize: 11.5, color: AppColors.text),
+                    style: AppTheme.codeStyle(fontSize: 11.5, color: p.text),
                   ),
                   trailing: Row(
                     mainAxisSize: MainAxisSize.min,
@@ -616,12 +1045,13 @@ class _ExplainCodeScreenState extends ConsumerState<ExplainCodeScreen> {
             ),
           )
         else
-          AppCard(
+          _themedCard(
+            p,
             child: TextField(
               key: const Key('rewrite-code-input'),
               controller: _rewriteController,
               maxLines: 8,
-              style: AppTheme.codeStyle(fontSize: 12, color: AppColors.text),
+              style: AppTheme.codeStyle(fontSize: 12, color: p.text),
               decoration: const InputDecoration(
                 hintText: 'Rewrite the code from memory...',
                 border: OutlineInputBorder(),
@@ -639,15 +1069,15 @@ class _ExplainCodeScreenState extends ConsumerState<ExplainCodeScreen> {
         ),
         if (_practiceFeedback != null) ...[
           const SizedBox(height: 10),
-          AppCard(
-            borderColor:
-                _practicePassed ? AppColors.success : AppColors.error,
+          _themedCard(
+            p,
+            borderColor: _practicePassed ? p.success : p.error,
             child: Text(
               _practiceFeedback!,
               style: TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.w700,
-                color: _practicePassed ? AppColors.success : AppColors.error,
+                color: _practicePassed ? p.success : p.error,
               ),
             ),
           ),

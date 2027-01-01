@@ -1,4 +1,16 @@
 import { env } from '../config/env.js';
+import {
+  buildFollowUpSystemPrompt,
+  buildFollowUpUserPrompt,
+  classifyUserIntent,
+  createConversationId,
+  detectQuestionLanguage,
+  getPreviousAssistantMessage,
+  logAiEvent,
+  normalizeHistory,
+  shouldAttachCodeContext,
+  validateAiResponse,
+} from './aiConversation.js';
 
 const LEVEL_INSTRUCTIONS = {
   hint: 'Give ONE concise, encouraging hint pointing the learner in the right direction without giving away the code.',
@@ -7,23 +19,47 @@ const LEVEL_INSTRUCTIONS = {
   solution: 'Provide a clean, minimal working solution with a brief explanation.',
 };
 
-async function callGemini(prompt, { maxOutputTokens = 700 } = {}) {
+async function callGemini(
+  prompt,
+  {
+    maxOutputTokens = 700,
+    systemInstruction = undefined,
+    history = [],
+    temperature = 0.3,
+  } = {}
+) {
   if (!env.geminiApiKey) {
     return null;
+  }
+
+  const contents = [];
+  for (const msg of history) {
+    contents.push({
+      role: msg.role === 'assistant' ? 'model' : 'user',
+      parts: [{ text: msg.content }],
+    });
+  }
+  contents.push({ role: 'user', parts: [{ text: prompt }] });
+
+  const body = {
+    contents,
+    generationConfig: { temperature, maxOutputTokens },
+  };
+  if (systemInstruction) {
+    body.systemInstruction = { parts: [{ text: systemInstruction }] };
   }
 
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${env.geminiModel}:generateContent?key=${encodeURIComponent(env.geminiApiKey)}`;
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [{ parts: [{ text: prompt }] }],
-      generationConfig: { temperature: 0.3, maxOutputTokens },
-    }),
+    body: JSON.stringify(body),
   });
 
   if (!res.ok) {
-    throw new Error(`Gemini API error (${res.status})`);
+    const err = new Error(`Gemini API error (${res.status})`);
+    err.statusCode = res.status;
+    throw err;
   }
   const data = await res.json();
   return data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || null;
@@ -441,33 +477,119 @@ export async function explainCodeSection({
 }
 
 export async function answerCodeFollowUp({
-  code,
+  code = '',
+  selectedCode = '',
   language = 'auto',
   question,
   lineNumber = null,
   lineCode = '',
+  conversationId = '',
+  history = [],
 }) {
-  const prompt = [
-    'Answer a learner follow-up question about their code in simple English (2-4 sentences).',
-    `Language: ${language}`,
-    lineNumber ? `Focused line ${lineNumber}: ${lineCode}` : '',
-    `Question: ${question}`,
-    `Code:\n${String(code || '').slice(0, 4000)}`,
-  ]
-    .filter(Boolean)
-    .join('\n\n');
+  const convId = conversationId || createConversationId();
+  const normalizedHistory = normalizeHistory(history, question, 8);
+  const previousAssistant = getPreviousAssistantMessage(normalizedHistory);
 
-  const geminiText = await callGemini(prompt).catch(() => null);
-  if (geminiText) {
-    return { answer: geminiText, source: 'gemini' };
+  const effectiveCode = String(selectedCode || lineCode || code || '').trim();
+  const intent = classifyUserIntent(question, {
+    hasCode: Boolean(effectiveCode),
+    hasHistory: normalizedHistory.length > 0,
+    currentLanguage: language,
+  });
+
+  const attachCode = shouldAttachCodeContext(intent, question, Boolean(effectiveCode));
+  const codeForPrompt = attachCode ? effectiveCode.slice(0, 2500) : '';
+  const detectedLang = intent === 'new_topic' ? (detectQuestionLanguage(question) || 'auto') : (language || 'auto');
+
+  const prompt = buildFollowUpUserPrompt({
+    intent,
+    question,
+    language: detectedLang,
+    code: codeForPrompt,
+    lineNumber: attachCode ? lineNumber : null,
+    lineCode: attachCode && lineCode ? lineCode.slice(0, 2500) : '',
+    previousAssistant,
+  });
+
+  logAiEvent('followup_request', {
+    provider: 'gemini',
+    model: env.geminiModel,
+    conversationId: convId,
+    intent,
+    language: detectedLang,
+    historyCount: normalizedHistory.length,
+    attachCode,
+    codeChars: codeForPrompt.length,
+    question,
+  });
+
+  if (env.geminiApiKey) {
+    const answer = await callGemini(prompt, {
+      systemInstruction: buildFollowUpSystemPrompt(),
+      history: normalizedHistory,
+      temperature: ['clarify_confusion', 'simplify', 'recheck'].includes(intent) ? 0.2 : 0.3,
+      maxOutputTokens: ['clarify_confusion', 'simplify', 'why'].includes(intent) ? 450 : 700,
+    });
+
+    if (!answer) {
+      const err = new Error('Gemini returned an empty response. Please retry.');
+      err.statusCode = 502;
+      throw err;
+    }
+
+    const validation = validateAiResponse(answer, {
+      intent,
+      history: normalizedHistory,
+      code: codeForPrompt,
+      question,
+    });
+
+    logAiEvent('followup_response', {
+      provider: 'gemini',
+      model: env.geminiModel,
+      conversationId: convId,
+      intent,
+      validationOk: validation.ok,
+      errors: validation.errors,
+      warnings: validation.warnings,
+      responseChars: answer.length,
+    });
+
+    return {
+      answer,
+      source: 'gemini',
+      conversationId: convId,
+      intent,
+      validation,
+    };
   }
 
-  const lineCtx = lineNumber
-    ? `On line ${lineNumber} (${lineCode.trim() || 'empty line'}), `
-    : '';
+  // Clear, honest no-key fallback (never fabricates unrelated concepts)
+  let answer;
+  if (intent === 'clarify_confusion' || intent === 'simplify') {
+    answer = previousAssistant
+      ? 'No live AI provider is configured to rewrite the previous explanation right now. Please add a Gemini API key or start the local AI server, then tap Retry.'
+      : 'No live AI provider is configured right now, and there is no previous explanation to simplify. Please configure the AI provider and retry.';
+  } else {
+    const lineCtx = attachCode && lineNumber
+      ? `On line ${lineNumber} (${lineCode.trim() || 'empty line'}), `
+      : '';
+    answer = `${lineCtx}${explainLineFallback(codeForPrompt || question, detectedLang)} (Note: live AI provider is not configured on the backend.)`;
+  }
+
+  logAiEvent('followup_fallback', {
+    provider: 'fallback',
+    conversationId: convId,
+    intent,
+    reason: 'missing_api_key',
+  });
+
   return {
-    answer: `${lineCtx}${explainLineFallback(lineCode || code, language)} In ${language}, this works together with the surrounding lines to produce the expected behavior.`,
+    answer,
     source: 'fallback',
+    conversationId: convId,
+    intent,
+    validation: { ok: true, errors: [], warnings: ['fallback_no_api_key'] },
   };
 }
 

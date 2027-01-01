@@ -528,6 +528,43 @@ class HomeScreen extends ConsumerWidget {
                   ],
                 ),
               ),
+              const SizedBox(height: 12),
+              AcademyCard(
+                borderColor: p.secondary.withValues(alpha: 0.45),
+                onTap: () => context.push(AppRoutes.aiChat),
+                child: Row(
+                  children: [
+                    Icon(Icons.forum_rounded, color: p.secondary),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'AI CODING ASSISTANT',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.8,
+                              color: p.secondary,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            'Chat with CodeRecall AI',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                              color: p.text,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Icon(Icons.chevron_right_rounded, color: p.muted),
+                  ],
+                ),
+              ),
             ],
           );
         },
